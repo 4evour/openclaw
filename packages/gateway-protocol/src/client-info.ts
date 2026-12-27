@@ -152,6 +152,14 @@ export function normalizeGatewayClientMode(raw?: string | null): GatewayClientMo
   return GATEWAY_CLIENT_MODE_BY_VALUE.get(normalizeOptionalLowercaseString(raw) ?? "");
 }
 
+export function supportsSubscriptionTail(connect?: { client: GatewayClientInfo; caps?: string[] }) {
+  return (
+    connect?.client.id === GATEWAY_CLIENT_IDS.CONTROL_UI &&
+    connect.client.mode === GATEWAY_CLIENT_MODES.WEBCHAT &&
+    hasGatewayClientCap(connect.caps, GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL)
+  );
+}
+
 export function hasGatewayClientCap(
   caps: string[] | null | undefined,
   cap: GatewayClientCap,

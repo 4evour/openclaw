@@ -208,31 +208,6 @@ describe("chat transcript full-message recovery", () => {
     }
   });
 
-  it("restores saved oversized prompts alongside replies, not ordinary user previews", async () => {
-    const message = { role: "user", content: "Recovered prompt" };
-    const load = vi.fn<SidebarFullMessageLoader>(async ({ messageId }) =>
-      messageId === "prompt" ? { ok: true, message } : fullMessage("Recovered reply"),
-    );
-    const pane = mountTranscript("mixed", load);
-    const fact = { read: () => ({ scope: "prompt", facts: undefined }), write: vi.fn() };
-    pane.props.displayFacts = { forRow: (id) => (id === "prompt" ? fact : undefined) };
-    const user = { role: "user", content: "Preview" };
-    const oversized = { truncated: true, reason: "oversized" };
-    pane.props.messages = [
-      { ...user, __openclaw: { id: "prompt", ...oversized, boundedTail: true } },
-      previewMessage,
-      { ...user, __openclaw: { id: "ordinary", ...oversized } },
-      { ...user, __openclaw: { id: "legacy", truncated: true } },
-    ];
-    await shows(pane, "Recovered reply");
-    const row = (id: string) => pane.querySelector(`[data-entry-id="${id}"]`)?.textContent;
-    await vi.waitFor(() => expect(row("prompt")).toContain(message.content));
-    expect(row("legacy")).toContain(user.content);
-    expect(row("ordinary")).toContain("This message is too large to display here.");
-    expect(fact.write).toHaveBeenCalledWith({ recoveredMessage: { source: "Preview", message } });
-    expect(load).toHaveBeenCalledTimes(2);
-  });
-
   it("updates an unchanged search when a hidden reply finishes recovering", async () => {
     const pending = createDeferred<FullMessageResult>();
     const load = vi.fn<SidebarFullMessageLoader>().mockImplementation(() => pending.promise);

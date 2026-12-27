@@ -1,4 +1,4 @@
-import * as clients from "../../../packages/gateway-protocol/src/client-info.js";
+import { supportsSubscriptionTail } from "../../../packages/gateway-protocol/src/client-info.js";
 import {
   ErrorCodes,
   errorShape,
@@ -122,19 +122,8 @@ export const sessionSubscriptionHandlers: GatewayRequestHandlers = {
       const subscriptionKey = resolveSessionSubscriptionKey(canonicalKey, requestedAgentId);
       const sessionOnly =
         readGatewayRequestMutationAuthority(options).sessionScope === "operator.sessions.read";
-      const tailCap = clients.GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL;
-      const recentHistory = params.initialHistory &&
-        params.initialHistory.cursor === undefined &&
-        client?.connect.client.id === clients.GATEWAY_CLIENT_IDS.CONTROL_UI &&
-        client.connect.client.mode === clients.GATEWAY_CLIENT_MODES.WEBCHAT &&
-        clients.hasGatewayClientCap(client.connect.caps, tailCap) && {
-          recentTail: true,
-          commandsOnDemand:
-            !sessionOnly &&
-            !context.unavailableGatewayMethods?.has("commands.list") &&
-            context.getGatewayMethodRegistry?.().getDescriptor("commands.list")?.scope ===
-              "operator.read",
-        };
+      const recentHistory = params.initialHistory?.cursor === undefined &&
+        supportsSubscriptionTail(client?.connect) && { recentTail: true, sessionOnly };
       let read: Awaited<ReturnType<typeof retainSessionScopedRead>>;
       let prepared: PreparedSessionApprovalReplay | undefined;
       try {
@@ -215,6 +204,9 @@ export const sessionSubscriptionHandlers: GatewayRequestHandlers = {
             if (signal?.aborted) {
               throw new Error("session approval replay was stopped; subscribe again");
             }
+          }
+          if (recentHistory && initialHistory?.ok === false) {
+            Object.assign(initialHistory, { boundedTail: true });
           }
           mark?.("observerCommit");
           rollback?.commit();

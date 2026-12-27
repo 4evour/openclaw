@@ -8,7 +8,6 @@ import {
   resolveSourceMessageId,
   type AssistantMessageExpansionState,
 } from "../chat-message-recovery.ts";
-import { persistedMessageEntryId } from "../chat-thread-item-identity.ts";
 import {
   getExpansionStateVersion,
   pruneAssistantMessageExpansions,
@@ -77,12 +76,8 @@ export function projectTranscriptRecovery(
       const source = message
         ? props.messages.find(
             (entry) =>
-              (asNullableRecord(entry)?.role === "assistant" &&
-                resolveCappedMessageId(entry, "assistant") === messageId) ||
-              (message.role === "user" &&
-                asNullableRecord(entry)?.role === "user" &&
-                resolveCappedMessageId(entry, "user") === messageId &&
-                persistedMessageEntryId(entry) === messageId),
+              asNullableRecord(entry)?.role === "assistant" &&
+              resolveCappedMessageId(entry, "assistant") === messageId,
           )
         : undefined;
       if (message && source) {

@@ -5,6 +5,7 @@ import {
   GATEWAY_CLIENT_CAPS,
   hasGatewayClientCap,
   isControlUiClient,
+  supportsSubscriptionTail,
 } from "../../../packages/gateway-protocol/src/client-info.js";
 import {
   ErrorCodes,
@@ -79,6 +80,7 @@ import { handleChatMetadataRequest } from "./chat-metadata-handler.js";
 import { withChatStartupDiagnostics } from "./chat-server-timing.js";
 import { resolveVisibleActiveSessionRunState } from "./session-active-runs.js";
 import { resolveGatewayModelSelectionPolicy } from "./session-model-selection-policy.js";
+import { readGatewayRequestMutationAuthority } from "./session-mutation-guards.js";
 import type { GatewayRequestHandlerOptions, GatewayRequestHandlers } from "./types.js";
 import { assertValidParams, defineValidatedGatewayHandler } from "./validation.js";
 
@@ -95,7 +97,7 @@ export async function handleChatHistoryRequest({
   acceptsDeflatedSegments,
   req,
 }: Omit<GatewayRequestHandlerOptions, "params"> & {
-  params: ChatHistoryParams & { recentTail?: boolean; commandsOnDemand?: boolean };
+  params: ChatHistoryParams & { recentTail?: boolean; sessionOnly?: boolean };
   method: ChatHistoryMethod;
   retainedTranscript?: {
     sessionId: string;
@@ -103,12 +105,17 @@ export async function handleChatHistoryRequest({
     verifyRetainedState?: () => Promise<boolean>;
   };
 }) {
+  const commandsOnDemand =
+    params.recentTail &&
+    !params.sessionOnly &&
+    !context.unavailableGatewayMethods?.has("commands.list") &&
+    context.getGatewayMethodRegistry?.().getDescriptor("commands.list")?.scope === "operator.read";
   const {
     sessionKey,
     limit,
     offset,
     cursor,
-    knownState = params.commandsOnDemand ? {} : undefined,
+    knownState = commandsOnDemand ? {} : undefined,
     messageId: wireMessageId,
     sessionId: wireSessionId,
     maxChars,
@@ -308,7 +315,7 @@ export async function handleChatHistoryRequest({
         );
       const deferCommands =
         deferDeltaCommands ||
-        (params.commandsOnDemand &&
+        (commandsOnDemand &&
           projected.metadata !== undefined &&
           (!knownState.commands || knownState.commands !== startupProjection?.commandsRevision));
       const stateRevision = {
@@ -718,7 +725,13 @@ export const chatHistoryHandlers: GatewayRequestHandlers = {
       return;
     }
     if ("sessionKey" in opts.params) {
-      await handleChatHistoryRequest({ ...opts, params: opts.params, method: "chat.startup" });
+      const { retryInitialHistory: retry, cursor, offset, messageId, sessionId } = opts.params;
+      const opening = [cursor, offset, messageId, sessionId].every((value) => value === undefined);
+      const recentTail = retry && opening && supportsSubscriptionTail(opts.client?.connect);
+      const { sessionScope } = readGatewayRequestMutationAuthority(opts);
+      const sessionOnly = sessionScope === "operator.sessions.read";
+      const params = { ...opts.params, recentTail, sessionOnly };
+      await handleChatHistoryRequest({ ...opts, params, method: "chat.startup" });
       return;
     }
     const connId = opts.client?.connId?.trim();
