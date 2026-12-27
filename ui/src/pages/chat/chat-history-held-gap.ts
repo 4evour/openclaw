@@ -35,6 +35,7 @@ import {
 } from "./chat-history-request.ts";
 import {
   type ChatHistoryResult,
+  boundedHistoryRow,
   commitCurrentChatHistorySnapshot,
   historySessionId,
   resolveChatHistoryPagination,
@@ -513,12 +514,9 @@ function reconcileHistoryTail(options: {
       : nextStart - 1 === previousEnd);
   if (overlap < 0 && !adjoining) {
     const { boundedTail, olderCursor, nextOffset } = options.nextPagination;
-    if (!boundedTail || !olderCursor || !nextOffset || !nextStart || !previousEnd) {
-      return reconciled;
-    }
-    const first = previousEnd + Number(options.sameLeaf);
-    const limit = nextStart - first;
-    if (limit < 1 || limit > 8) {
+    const first = previousEnd ? previousEnd + Number(options.sameLeaf) : 0;
+    const limit = nextStart && first ? nextStart - first : 0;
+    if (!boundedTail || !olderCursor || !nextOffset || limit < 1 || limit > 8) {
       return reconciled;
     }
     const selector = { cursor: olderCursor, limit };
@@ -539,7 +537,7 @@ function reconcileHistoryTail(options: {
         ) {
           return;
         }
-        const rows = older.messages ?? [];
+        const rows = older.messages?.map(boundedHistoryRow) ?? [];
         const order = chatHistoryTrimOrder(rows);
         const physical = order ? Array.from(order, (i) => rows[i]) : rows;
         const ids = physical.map(nativeHistoryMessageSourceId);

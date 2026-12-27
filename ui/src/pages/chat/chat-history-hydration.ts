@@ -37,6 +37,7 @@ import {
   type ObservedChatHistoryResponse,
   type ObservedChatHistoryResult,
   isHistoryCursor,
+  boundedHistoryRow,
   resolveChatHistoryPagination,
   historySessionId,
   commitCurrentChatHistorySnapshot,
@@ -847,16 +848,9 @@ export async function hydrateChatHistory(
     requests.compactOpeningMs = requests.compactOpeningSessionKey ? openingMs : undefined;
     const messages = Array.isArray(res.messages) ? res.messages : [];
     const nextPagination = resolveChatHistoryPagination(res);
-    const visibleMessages = visibleChatHistoryMessages(messages);
-    if (res.boundedTail === true) {
-      for (const [i, message] of visibleMessages.entries()) {
-        const row = asOptionalRecord(message);
-        const meta = asOptionalRecord(row?.["__openclaw"]);
-        if (row?.role === "user" && meta?.truncated === true && meta.reason === "oversized") {
-          visibleMessages[i] = { ...row, __openclaw: { ...meta, boundedTail: true } };
-        }
-      }
-    }
+    const visibleMessages = visibleChatHistoryMessages(
+      res.boundedTail === true ? messages.map(boundedHistoryRow) : messages,
+    );
     const previousTerminalMessages = reconcileAuthoritativeTerminalHistory({
       host: state,
       previousMessages,
@@ -948,9 +942,7 @@ export async function hydrateChatHistory(
     applyRun(historyProjection.runs, resetStream, observedRunActivity);
     switchTiming?.finish("ok");
     if (!beforeReset && cursor === undefined) {
-      continuation = reconciledHistory
-        ?.catchUp?.(state, isCurrent, read.signal)
-        .catch(() => undefined);
+      continuation = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
     }
 
     return res;
