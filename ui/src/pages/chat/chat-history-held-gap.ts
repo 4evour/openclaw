@@ -23,6 +23,7 @@ import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
 import { isCompletedAssistantReply } from "./chat-assistant-reply.ts";
 import { retainPersistedStreamPrefix } from "./chat-history-live-stream.ts";
 import {
+  chatHistoryTrimOrder,
   nativeHistoryMessagePosition,
   type ChatHistoryPagination,
 } from "./chat-history-pagination.ts";
@@ -370,17 +371,17 @@ function oldestPositionedHistoryMessage(messages: unknown[]) {
   return oldest;
 }
 
-function savedHistoryEnd(last: unknown, first: unknown, start: number | null, total = 0) {
+const rawAt = (rows: unknown[] = [], i = 0) => rows.at(chatHistoryTrimOrder(rows)?.at(i) ?? i);
+
+function savedEnd(last: unknown, first: unknown, start: number | null, total = 0) {
   const end = readSessionMessageSequence(last);
   const id = nativeHistoryMessageSourceId(last);
   if (!total || !end || end < total || !id || persistedMessageEntryId(last) !== id) {
     return null;
   }
   const source = nativeHistoryMessagePosition(first)?.source;
-  if (!source || nativeHistoryMessagePosition(last)?.source !== source) {
-    return null;
-  }
-  return readSessionMessageSequence(first) === start ? end : null;
+  const sameSource = source && nativeHistoryMessagePosition(last)?.source === source;
+  return sameSource && readSessionMessageSequence(first) === start ? end : null;
 }
 
 function retainedRawHistoryStart(pagination: ChatHistoryPagination): number | null {
@@ -493,7 +494,7 @@ function reconcileHistoryTail(options: {
   const nextStart = retainedRawHistoryStart(options.nextPagination);
   const { edge, overlap } = matched;
   const previousEnd = options.nextPagination.boundedTail
-    ? savedHistoryEnd(previousMessages.at(-1), edge?.message, nextStart, previousTotal)
+    ? savedEnd(rawAt(previousMessages, -1), edge?.message, nextStart, previousTotal)
     : previousTotal;
   const adjoining =
     options.sameLeaf &&
@@ -578,8 +579,8 @@ function heldHistoryGapCursor(options: {
   }
   if (next.boundedTail) {
     const start = next.totalMessages - next.nextOffset + 1;
-    const last = options.previousMessages.at(-1);
-    const end = savedHistoryEnd(last, options.result.messages?.[0], start, previous.totalMessages);
+    const last = rawAt(options.previousMessages, -1);
+    const end = savedEnd(last, rawAt(options.result.messages), start, previous.totalMessages);
     if (!end) {
       return null;
     }
@@ -631,17 +632,19 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   }
   if (cursor?.limit) {
     const rows = older.messages ?? [];
-    const source = nativeHistoryMessagePosition(tail.messages?.[0])?.source;
-    const first = (readSessionMessageSequence(tail.messages?.[0]) ?? 0) - cursor.limit;
+    const order = chatHistoryTrimOrder(rows);
+    const head = rawAt(tail.messages);
+    const source = nativeHistoryMessagePosition(head)?.source;
+    const first = (readSessionMessageSequence(head) ?? 0) - cursor.limit;
     if (
       (!older.olderCursor && (first !== 1 || older.hasMore)) ||
       rows.length !== cursor.limit ||
       rows.some(
         (row, i) =>
-          readSessionMessageSequence(row) !== first + i ||
+          readSessionMessageSequence(rows[order?.[i] ?? i]) !== first + i ||
           nativeHistoryMessagePosition(row)?.source !== source,
       ) ||
-      (first === readSessionMessageSequence(state.chatMessages.at(-1)) &&
+      (first === readSessionMessageSequence(rawAt(state.chatMessages, -1)) &&
         !compactOpeningOverlapsSavedHistory(state, older))
     ) {
       return tail;

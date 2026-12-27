@@ -58,11 +58,8 @@ it.each([
   ],
 ] as const)("waits for %s before paging an underfilled byte-limited history", async (_, events) => {
   const { pane, state, thread, request, evaluate, setHeight } = setup();
-  applyChatCacheSnapshot(state, {
-    messages: state.chatMessages,
-    sessionId: "current",
-    pagination: { hasMore: true, olderCursor: "older-2", boundedTail: true },
-  });
+  const pagination = { hasMore: true, olderCursor: "older-2", boundedTail: true } as const;
+  applyChatCacheSnapshot(state, { messages: state.chatMessages, sessionId: "current", pagination });
   chatHistoryRequests(state).compactOpeningSessionKey = state.sessionKey;
   vi.spyOn(pane.transcript, "hasMessageRows", "get").mockReturnValue(true);
   expect(pane.evaluateHistoryEdge(true)).toBeFalsy();
