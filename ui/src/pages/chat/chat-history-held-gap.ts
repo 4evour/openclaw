@@ -623,7 +623,7 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
     const source = nativeHistoryMessagePosition(tail.messages?.[0])?.source;
     const first = (readSessionMessageSequence(tail.messages?.[0]) ?? 0) - selector.limit;
     if (
-      !older.olderCursor ||
+      (!older.olderCursor && (first !== 1 || older.hasMore)) ||
       rows.length !== selector.limit ||
       rows.some(
         (row, i) =>
