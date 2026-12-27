@@ -46,17 +46,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([
-  ["wheel", () => [new WheelEvent("wheel", { deltaY: -10 })]],
-  ["keyboard", () => [new KeyboardEvent("keydown", { key: "PageUp" })]],
-  [
-    "touch",
-    (thread: HTMLElement) => [
-      new TouchEvent("touchstart", { touches: [contact(1, thread)] }),
-      new TouchEvent("touchmove", { touches: [contact(1, thread, 0, 112)] }),
-    ],
-  ],
-] as const)("waits for %s before paging an underfilled byte-limited history", async (_, events) => {
+it.each(["wheel", "keyboard", "touch"])("waits for %s to page a bounded tail", async (input) => {
   const { pane, state, thread, request, evaluate, setHeight } = setup();
   const pagination = { hasMore: true, olderCursor: "older-2", boundedTail: true } as const;
   applyChatCacheSnapshot(state, { messages: state.chatMessages, sessionId: "current", pagination });
@@ -67,9 +57,17 @@ it.each([
   await evaluate();
   expect(request).not.toHaveBeenCalled();
   request.mockResolvedValueOnce({ ...page(2, 1, false), sessionId: "current" });
-  for (const event of events(thread)) {
-    thread.addEventListener(event.type, (input) => pane.handleTranscriptHistoryIntent(input));
+  const send = (event: Event) => {
+    thread.addEventListener(event.type, pane.handleTranscriptHistoryIntent.bind(pane));
     thread.dispatchEvent(event);
+  };
+  if (input === "touch") {
+    send(new TouchEvent("touchstart", { touches: [contact(1, thread)] }));
+    send(new TouchEvent("touchmove", { touches: [contact(1, thread, 0, 112)] }));
+  } else if (input === "wheel") {
+    send(new WheelEvent("wheel", { deltaY: -10 }));
+  } else {
+    send(new KeyboardEvent("keydown", { key: "PageUp" }));
   }
   expect(request.mock.calls[0]?.[1]).toMatchObject({ cursor: "older-2" });
   await pane.loadOlderMessages();

@@ -195,8 +195,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const failure = { ok: false as const, error, boundedTail: true };
   const hydrate = async (payload?: Page) => {
     const initialHistory = payload ? { ok: true as const, payload } : failure;
-    const result = { key, agentId: null, initialHistory };
-    const receipt = sleepWithAbort(payload ? 0 : 2700).then(() => result);
+    const receipt = sleepWithAbort(payload ? 0 : 2700).then(() => ({ key, initialHistory }));
     vi.spyOn(ui.sessions, "subscribeMessages").mockReturnValueOnce(receipt);
     const ready = syncSelectedSessionMessageSubscription(ui, { initialHistory: true, force: true });
     await loadChatHistory(ui, { startup: true, deferBranches: true });
@@ -216,6 +215,8 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const commands = { sessionKey: key, agentId: "main", includeArgs: true };
   expect(ui.request.mock.calls).toMatchObject([["commands.list", commands]]);
   const missed = rows(40, 40, 1100);
+  const note = { runId: "active", itemId: "progress" };
+  Object.assign(missed[1], { openclawStreamFallback: { ...note, source: "segment" } });
   await save(missed.slice(0, 1));
   const { page: delta } = await subscribe({ cursor, knownState: current });
   expect(delta).toMatchObject({ kind: "delta", messages: [{ message: missed[0] }] });
@@ -229,6 +230,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   ui.request.mockImplementationOnce((method, params) => {
     expect.soft(ui.chatMessages).toMatchObject(missed.slice(-1));
     expect.soft(ui.chatStream).toBe(inFlightRun.text);
+    ui.chatStreamSegments = [{ ...note, text: missed[1].content[0].text, ts: 1 }];
     expect.soft(ui.chatHistoryPagination).toMatchObject({ olderCursor: next.olderCursor });
     return read(method, params);
   });
@@ -237,6 +239,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   await hydrate({ ...next, sessionInfo, inFlightRun });
   const joined = [...expected.slice(-1), ...missed];
   await vi.waitFor(() => expect(ui.chatMessages).toMatchObject(joined));
+  expect(ui.chatStreamSegments).toEqual([]);
   const gap = { cursor: next.olderCursor, limit: 2, maxBytes: 8192 };
   expect(ui.request.mock.calls).toMatchObject([["chat.history", gap, expect.anything()]]);
   expect(ui.chatHistoryPagination).toMatchObject({ olderCursor, boundedTail: true });
@@ -269,6 +272,5 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   await hydrate(reset);
   const calls = ui.request.mock.calls;
   expect(calls.map(([method]) => method)).toEqual(["chat.startup", "chat.startup"]);
-  const intents = calls.map(([, params]) => asOptionalRecord(params)?.retryInitialHistory);
-  expect(intents).toEqual([true, undefined]);
+  expect(calls.map(([, p]) => asOptionalRecord(p)?.retryInitialHistory)).toEqual([true, undefined]);
 });

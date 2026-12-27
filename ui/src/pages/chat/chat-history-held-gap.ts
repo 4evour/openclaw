@@ -455,6 +455,9 @@ export function compactOpeningOverlapsSavedHistory(state: ChatState, result: Cha
   return (findHistoryTailEdge(messages, previousMessages, sameLeaf)?.overlap ?? -1) >= 0;
 }
 
+type HeldTail = { messages: unknown[]; pagination: ChatHistoryPagination; retainedBoundary?: true };
+type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) => Promise<void>;
+
 function reconcileHistoryTail(options: {
   sameLeaf: boolean;
   nextMessages: unknown[];
@@ -463,12 +466,7 @@ function reconcileHistoryTail(options: {
   previousMessages: unknown[];
   previousPagination: ChatHistoryPagination;
   previousSessionId: string | null;
-}): {
-  messages: unknown[];
-  pagination: ChatHistoryPagination;
-  retainedBoundary?: true;
-  catchUp?: (state: ChatState, current: () => boolean, signal: AbortSignal) => Promise<void>;
-} | null {
+}): (HeldTail & { catchUp?: CatchUp }) | null {
   if (!options.previousSessionId || options.previousSessionId !== options.nextSessionId) {
     return null;
   }
@@ -520,7 +518,7 @@ function reconcileHistoryTail(options: {
     if (!boundedTail || !olderCursor || !nextOffset || limit < 1 || limit > 8) {
       return reconciled;
     }
-    const selector = { cursor: olderCursor, limit };
+    const selector = { cursor: olderCursor, limit, maxBytes: 8192 } as const;
     return {
       ...reconciled,
       async catchUp(state, current, signal) {
@@ -560,8 +558,16 @@ function reconcileHistoryTail(options: {
         const saved = rows.map((row) => readSessionMessageIdentity(row));
         const sends = saved.flatMap((id) => (id?.sendId && !id.isImported ? [id.sendId] : []));
         retireChatSubmissionDisplay(state, new Set(sends));
-        const next = prependUniqueNativeMessages(joined.messages, state.chatMessages);
+        const before = state.chatMessages;
+        const next = prependUniqueNativeMessages(joined.messages, before);
         publishChatSessionProjectionMessages(state, next);
+        const added = state.chatMessages.length - before.length;
+        for (let i = 0; i < added && state.chatStreamSegments.length; i++) {
+          prunePersistedAssistantStreamSegments(state, state.chatMessages[i]);
+        }
+        if (added > 0 && state.chatRunId) {
+          reconcileNativeToolPreambles(state, state.chatRunId);
+        }
         state.chatHistoryPagination = joined.pagination;
         commitCurrentChatHistorySnapshot(state);
       },

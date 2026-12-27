@@ -149,8 +149,8 @@ export function requestSharedHistory(
     historyState,
     compactOpening,
   );
-  const receipt = initialHistory?.result;
-  const bounded = receipt?.ok === false && "boundedTail" in receipt && receipt.boundedTail === true;
+  const receipt: { ok: boolean; boundedTail?: unknown } | undefined = initialHistory?.result;
+  const bounded = receipt?.ok === false && receipt.boundedTail === true;
   const requestKey = baseRequestKey + JSON.stringify([params.limit, params.knownState]);
   let owners = sharedChatHistoryRequests.get(client);
   if (!owners) {
@@ -310,19 +310,18 @@ export async function requestOlderChatHistoryPage(
   client: GatewayBrowserClient,
   sessionKey: string,
   requestAgentId: string | undefined,
-  selector: OlderHistorySelector | { cursor: string; limit: number },
+  selector: OlderHistorySelector,
   isCurrent: () => boolean,
   signal?: AbortSignal,
   compactFill = false,
 ): Promise<ChatHistoryResult> {
-  const bounded = "limit" in selector;
   const result = attachHistoryActivity(
     await retryChatHistoryRead({
       method: "chat.history",
       controller: new AbortController(),
       signal,
       timeoutMs: compactFill ? COMPACT_FILL_TIMEOUT_MS : undefined,
-      isCurrent: () => isCurrent() && !bounded,
+      isCurrent: "limit" in selector ? () => false : isCurrent,
       request: (readSignal) =>
         client.request<ChatHistoryResult>(
           "chat.history",
@@ -337,7 +336,6 @@ export async function requestOlderChatHistoryPage(
               ? CHAT_HISTORY_REQUEST_MAX_BYTES
               : CHAT_HISTORY_OLDER_PAGE_MAX_BYTES,
             ...selector,
-            ...(bounded ? { maxBytes: Math.min(8192, CHAT_HISTORY_REQUEST_MAX_BYTES) } : {}),
           },
           { signal: readSignal },
         ),
