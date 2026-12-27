@@ -57,6 +57,7 @@ import {
   advanceProjectedInputLeaf,
   getChatSessionProjection,
   publishChatSessionProjectionMessages,
+  retireChatSubmissionDisplay,
 } from "./history-merge.ts";
 import { lastUserMessageIndex } from "./stream-causal-boundary.ts";
 import {
@@ -530,11 +531,7 @@ function reconcileHistoryTail(options: {
           return;
         }
         const older = page.result;
-        if (
-          leaf !== state.chatDisplayedLeafEntryId ||
-          older.windowReset ||
-          historySessionId(older) !== options.nextSessionId
-        ) {
+        if (older.windowReset || historySessionId(older) !== options.nextSessionId) {
           return;
         }
         const rows = older.messages?.map(boundedHistoryRow) ?? [];
@@ -557,9 +554,12 @@ function reconcileHistoryTail(options: {
         }
         const nextPagination = { ...options.nextPagination, nextOffset: nextOffset + limit };
         const joined = reconcileHistoryTail({ ...options, nextMessages: rows, nextPagination });
-        if (!joined?.retainedBoundary) {
+        if (!joined?.retainedBoundary || leaf !== state.chatDisplayedLeafEntryId) {
           return;
         }
+        const saved = rows.map((row) => readSessionMessageIdentity(row));
+        const sends = saved.flatMap((id) => (id?.sendId && !id.isImported ? [id.sendId] : []));
+        retireChatSubmissionDisplay(state, new Set(sends));
         const next = prependUniqueNativeMessages(joined.messages, state.chatMessages);
         publishChatSessionProjectionMessages(state, next);
         state.chatHistoryPagination = joined.pagination;
