@@ -126,10 +126,8 @@ function rowContent(value: unknown) {
 }
 
 test("bounds only the opted-in browser subscription and pages back complete rows", async () => {
-  const browser = {
-    client: auth.CONTROL_UI_CLIENT,
-    browserOrigin: auth.originForPort(harness.port),
-  };
+  const origin = auth.originForPort(harness.port);
+  const browser = { client: auth.CONTROL_UI_CLIENT, browserOrigin: origin };
   const { ws, hello } = await harness.openClient({
     ...browser,
     caps: [GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL, GATEWAY_CLIENT_CAPS.APPROVALS],
@@ -138,8 +136,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const key = "agent:main:browser-history";
   const read = async (method: string, params: unknown) => {
     const { ok, payload } = await rpcReq(ws, method, params);
-    expect(ok).toBe(true);
-    assert(payload);
+    assert(ok && payload);
     return payload;
   };
   const { sessionId } = await read("sessions.create", { key, agentId: "main" });
@@ -183,9 +180,9 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const frames = new Map<string, number>();
   ws.on("message", (data) => {
     const raw = rawDataToString(data);
-    const frame = asOptionalRecord(JSON.parse(raw));
-    if (typeof frame?.id === "string") {
-      frames.set(frame.id, Buffer.byteLength(raw));
+    const id = asOptionalRecord(JSON.parse(raw))?.id;
+    if (typeof id === "string") {
+      frames.set(id, Buffer.byteLength(raw));
     }
   });
   const readTail = async (knownState?: { commands?: string }) => {
@@ -227,10 +224,9 @@ test("bounds only the opted-in browser subscription and pages back complete rows
       agentId: null,
       initialHistory: { ok: true, payload },
     });
-    const options = { initialHistory: true, force: true };
-    const admission = syncSelectedSessionMessageSubscription(ui, options);
+    const ready = syncSelectedSessionMessageSubscription(ui, { initialHistory: true, force: true });
     await loadChatHistory(ui, { startup: true, deferBranches: true });
-    expect(await admission).toBe(true);
+    expect(await ready).toBe(true);
   };
   await hydrate(tail);
   expect(ui.chatHistoryPagination).toMatchObject({ hasMore: true, boundedTail: true });
@@ -243,10 +239,8 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     expect.objectContaining({ name, description }),
   );
   expect(onResolved).toHaveBeenCalledExactlyOnceWith(labels);
-  expect(ui.request).toHaveBeenCalledExactlyOnceWith(
-    "commands.list",
-    expect.objectContaining({ sessionKey: key, agentId: "main", includeArgs: true }),
-  );
+  const commands = { sessionKey: key, agentId: "main", includeArgs: true };
+  expect(ui.request.mock.calls).toMatchObject([["commands.list", commands]]);
   const missed = historyRows(2, 1100, 40);
   await appendTranscriptMessages(scope, { messages: missed.map((message) => ({ message })) });
   const delta = readSubscriptionHistory(await subscribe(ws, { cursor, knownState: current }));
@@ -264,11 +258,9 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const stale = await subscribe(ws, { cursor: "stale" });
   expect(stale.ok).toBe(true);
   expect(stale.payload?.initialHistory).toMatchObject({ ok: true, payload: { kind: "reset" } });
+  const content = Array.from({ length: 3 }, (_, index) => sampleBlock(index, 650));
   for (const role of ["assistant", "user"]) {
-    const oversized = {
-      role,
-      content: Array.from({ length: 3 }, (_, index) => sampleBlock(index, 650)),
-    };
+    const oversized = { role, content };
     await appendTranscriptMessage(scope, { message: oversized });
     for (const maxBytes of [request.maxBytes, 2048]) {
       const response = await subscribe(ws, { maxBytes });
@@ -290,10 +282,9 @@ test("bounds only the opted-in browser subscription and pages back complete rows
 function readSubscriptionHistory(
   response: Awaited<ReturnType<typeof rpcReq>>,
 ): Record<string, unknown> & { messages: unknown[] } {
-  expect(response.ok).toBe(true);
-  const initial = asOptionalRecord(asOptionalRecord(response.payload)?.initialHistory);
-  expect(initial?.ok).toBe(true);
-  const page = asOptionalRecord(initial?.payload);
+  const initial = asOptionalRecord(response.payload?.initialHistory);
+  assert(response.ok && initial?.ok === true);
+  const page = asOptionalRecord(initial.payload);
   assert(page && Array.isArray(page.messages));
   return { ...page, messages: page.messages };
 }

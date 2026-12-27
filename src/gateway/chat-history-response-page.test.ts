@@ -10,20 +10,17 @@ import {
 } from "./chat-history-response-page.js";
 import { readChatHistoryMessageSeq } from "./session-history-tail.js";
 
-it("keeps full-size history rows complete and chronological without a smaller page budget", () => {
-  const messages = ["first", "second", "third"].map((text, index) => ({
+it("keeps no-flag native history rows complete and chronological", () => {
+  const rows = ["one", "two", "three"].map((id, index) => ({
     role: index % 2 ? "assistant" : "user",
-    content: [{ type: "text", text: text.repeat(4000) }],
-    __openclaw: { id: text, seq: index + 1 },
+    content: [{ type: "text", text: id.repeat(4000) }],
+    __openclaw: { id, seq: index + 1 },
   }));
-  const page = prepareChatHistoryResponsePage(
-    {
-      messages: structuredClone(messages),
-      pagination: { offset: 0, totalMessages: 3, rawPageMessages: 3 },
-    },
-    { entry: undefined, maxHistoryBytes: 256 * 1024, messageId: undefined },
-  );
-  expect(page.messages).toEqual(messages);
+  const pagination = { offset: 0, totalMessages: 3, rawPageMessages: 3 };
+  const opts = { entry: undefined, maxHistoryBytes: 256 * 1024, messageId: undefined };
+  const input = { messages: structuredClone(rows), pagination };
+  const page = prepareChatHistoryResponsePage(input, opts);
+  expect(page.messages).toEqual(rows);
   expect(page.hasMore).toBe(false);
 });
 

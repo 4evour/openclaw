@@ -214,7 +214,9 @@ describe("chat transcript full-message recovery", () => {
       messageId === "prompt" ? { ok: true, message } : fullMessage("Recovered reply"),
     );
     const pane = mountTranscript("mixed", load);
-    const user = { role: "user", content: "User preview" };
+    const fact = { read: () => ({ scope: "prompt", facts: undefined }), write: vi.fn() };
+    pane.props.displayFacts = { forRow: (id) => (id === "prompt" ? fact : undefined) };
+    const user = { role: "user", content: "Preview" };
     pane.props.messages = [
       { ...user, __openclaw: { id: "prompt", truncated: true, reason: "oversized" } },
       previewMessage,
@@ -224,6 +226,7 @@ describe("chat transcript full-message recovery", () => {
     const row = (id: string) => pane.querySelector(`[data-entry-id="${id}"]`)?.textContent;
     await vi.waitFor(() => expect(row("prompt")).toContain(message.content));
     expect(row("legacy")).toContain(user.content);
+    expect(fact.write).toHaveBeenCalledWith({ recoveredMessage: { source: "Preview", message } });
     expect(load).toHaveBeenCalledTimes(2);
   });
 
