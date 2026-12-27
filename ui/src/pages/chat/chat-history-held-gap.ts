@@ -581,12 +581,10 @@ function heldHistoryGapCursor(options: {
     const start = next.totalMessages - next.nextOffset + 1;
     const last = rawAt(options.previousMessages, -1);
     const end = savedEnd(last, rawAt(options.result.messages), start, previous.totalMessages);
-    if (!end) {
-      return null;
-    }
     const leaf = options.result.sessionInfo?.activeLeafEntryId;
     const changed = leaf && options.previousLeaf && leaf !== options.previousLeaf;
-    const limit = start - end - (changed ? 0 : 1);
+    const overlap = changed ? 1 : 0;
+    const limit = end ? start - end - 1 + overlap : 0;
     return limit > 0 && limit <= 8 ? { cursor: next.olderCursor, limit } : null;
   }
   const omittedPrefix = previous.hasMore
@@ -633,17 +631,22 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   if (cursor?.limit) {
     const rows = older.messages ?? [];
     const order = chatHistoryTrimOrder(rows);
+    const physical = order ? Array.from(order, (i) => rows[i]) : rows;
+    const ids = physical.map(nativeHistoryMessageSourceId);
+    const positions = physical.map(nativeHistoryMessagePosition);
+    const raw = positions.map((p) => p?.rawSeq);
+    const seqs = physical.map((row) => readSessionMessageSequence(row));
+    const groups = seqs.filter(
+      (seq, i) => seq !== seqs[i - 1] || ids[i] !== ids[i - 1] || raw[i] !== raw[i - 1],
+    );
     const head = rawAt(tail.messages);
     const source = nativeHistoryMessagePosition(head)?.source;
     const first = (readSessionMessageSequence(head) ?? 0) - cursor.limit;
     if (
       (!older.olderCursor && (first !== 1 || older.hasMore)) ||
-      rows.length !== cursor.limit ||
-      rows.some(
-        (row, i) =>
-          readSessionMessageSequence(rows[order?.[i] ?? i]) !== first + i ||
-          nativeHistoryMessagePosition(row)?.source !== source,
-      ) ||
+      groups.length !== cursor.limit ||
+      groups.some((seq, i) => seq !== first + i) ||
+      positions.some((position) => position?.source !== source) ||
       (first === readSessionMessageSequence(rawAt(state.chatMessages, -1)) &&
         !compactOpeningOverlapsSavedHistory(state, older))
     ) {

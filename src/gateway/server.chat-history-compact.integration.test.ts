@@ -171,9 +171,8 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   expect(baselinePage.messages.map(rowContent)).toEqual(expected);
   expect(baselinePage.boundedTail).toBeUndefined();
   const revision = asOptionalRecord(baselinePage.stateRevision)?.commands;
-  assert(typeof revision === "string");
   const catalog = asOptionalRecord(baselinePage.metadata)?.commands;
-  assert(Array.isArray(catalog) && catalog.length > 0);
+  assert(typeof revision === "string" && Array.isArray(catalog) && catalog.length > 0);
   expect(asOptionalRecord(direct.metadata)?.commands).toEqual(catalog);
   const frames = new Map<string, number>();
   ws.on("message", (data) => {
@@ -188,7 +187,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     const approvalReplay = { sessionKey: key, approvals: [], truncated: false };
     expect(response.payload).toMatchObject({ approvalReplay });
     const page = readSubscriptionHistory(response);
-    expect(page.boundedTail).toBe(true);
+    expect(page).toMatchObject({ boundedTail: true, hasMore: true });
     const frameBytes = frames.get(response.id);
     assert(frameBytes !== undefined);
     const tailBytes = Buffer.byteLength(JSON.stringify(page.messages));
@@ -196,7 +195,6 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     expect(frameBytes).toBeLessThan(12_000);
     expect(frameBytes - tailBytes).toBeLessThan(12_000 - 8 * 1024);
     expect(page.messages.map(rowContent)).toEqual(expected.slice(-1));
-    expect(page.hasMore).toBe(true);
     expect(page.activeLeafEntryId).toBe(baselinePage.activeLeafEntryId);
     expect(page.pendingInputs).toEqual(baselinePage.pendingInputs);
     expect(asOptionalRecord(page.metadata)?.commands).toBeUndefined();
