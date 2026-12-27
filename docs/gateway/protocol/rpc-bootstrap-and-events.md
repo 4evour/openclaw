@@ -111,13 +111,11 @@ With `initialHistory`, the response adds `initialHistory: { ok: true, payload }`
 retry the history read. It requires a Gateway that supports it and does not change wire
 protocol v4.
 
-The browser Control UI opts in with `chat-subscription-tail-v1`. Without a history cursor,
-the initial saved page has `boundedTail: true` and uses at most 8 KiB or the caller's
-smaller `maxBytes`. The browser waits for reader input before paging back and retrieves
-oversized messages in place by ID with `chat.message.get`. The page limit excludes the
-envelope, live run state, and approval replay. Callers with access to `commands.list`
-can load the catalog separately. Other clients and requests with a history cursor keep
-their existing behavior.
+On cursorless subscriptions, the browser opts in with `chat-subscription-tail-v1`.
+`boundedTail: true` limits saved rows to 8 KiB or a smaller `maxBytes`, excluding the
+envelope, live reply, and approval replay. The browser can fill a short gap, page on
+scroll, fetch oversized rows by ID with `chat.message.get`, and use `commands.list` on
+demand when permitted. Other clients and cursor reads are unchanged.
 
 Connect capabilities that narrow event delivery (they change delivery, not permissions):
 

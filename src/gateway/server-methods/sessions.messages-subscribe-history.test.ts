@@ -39,17 +39,16 @@ afterEach(() => {
 });
 
 it.each([
-  { scope: "operator.sessions.read", catalog: "available" },
-  { scope: "operator.read", catalog: "available" },
-  { scope: "operator.sessions.read", catalog: "missing" },
-  { scope: "operator.read", catalog: "missing" },
-  { scope: "operator.read", catalog: "unavailable" },
+  { scope: "operator.sessions.read", catalog: "available", onDemand: false },
+  { scope: "operator.read", catalog: "available", onDemand: true },
+  { scope: "operator.sessions.read", catalog: "missing", onDemand: false },
+  { scope: "operator.read", catalog: "missing", onDemand: false },
+  { scope: "operator.read", catalog: "unavailable", onDemand: false },
 ])(
   "uses the admitted $scope scope for on-demand subscription commands ($catalog)",
-  async ({ scope, catalog }) => {
+  async ({ scope, catalog, onDemand }) => {
     await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
-      const fixture = await prepareSubscriptionFixture(state, "commands", scope);
-      const { cfg, client, subscribers } = fixture;
+      const { cfg, client, subscribers } = await prepareSubscriptionFixture(state, "tail", scope);
       cfg.agents = { ownership: "explicit", entries: { main: {}, writer: {} } };
       await state.writeConfig(cfg);
       setRuntimeConfigSnapshot(cfg);
@@ -100,7 +99,6 @@ it.each([
         expect(response.approvalReplay).toEqual(replay);
         expect(history?.payload).toMatchObject({ inFlightRun: { runId, text } });
         const metadata = asOptionalRecord(asOptionalRecord(history?.payload)?.metadata);
-        const onDemand = scope === "operator.read" && catalog === "available";
         expect(metadata?.commands).toEqual(onDemand ? undefined : commands);
         expect(release).toHaveBeenCalledOnce();
       } finally {

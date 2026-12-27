@@ -47,6 +47,7 @@ import {
 } from "./chat-history-tool-reconciliation.ts";
 import { isChatRunRecoveryStatus, reconcileChatRunStartup } from "./chat-run-startup.ts";
 import type { ChatHistoryHost, ChatState } from "./chat-state-contract.ts";
+import { persistedMessageEntryId } from "./chat-thread-item-identity.ts";
 import {
   advanceProjectedInputLeaf,
   getChatSessionProjection,
@@ -369,6 +370,19 @@ function oldestPositionedHistoryMessage(messages: unknown[]) {
   return oldest;
 }
 
+function savedHistoryEnd(last: unknown, first: unknown, start: number | null, total = 0) {
+  const end = readSessionMessageSequence(last);
+  const id = nativeHistoryMessageSourceId(last);
+  if (!total || !end || end < total || !id || persistedMessageEntryId(last) !== id) {
+    return null;
+  }
+  const source = nativeHistoryMessagePosition(first)?.source;
+  if (!source || nativeHistoryMessagePosition(last)?.source !== source) {
+    return null;
+  }
+  return readSessionMessageSequence(first) === start ? end : null;
+}
+
 function retainedRawHistoryStart(pagination: ChatHistoryPagination): number | null {
   const totalMessages = asSafeIntegerInRange(pagination.totalMessages, { min: 0 });
   if (totalMessages === undefined) {
@@ -478,13 +492,16 @@ function reconcileHistoryTail(options: {
   }
   const nextStart = retainedRawHistoryStart(options.nextPagination);
   const { edge, overlap } = matched;
+  const previousEnd = options.nextPagination.boundedTail
+    ? savedHistoryEnd(previousMessages.at(-1), edge?.message, nextStart, previousTotal)
+    : previousTotal;
   const adjoining =
     options.sameLeaf &&
     typeof previousTotal === "number" &&
     nextStart !== null &&
     (previousMessages.length === 0
       ? nextStart <= previousTotal + 1
-      : nextStart === previousTotal + 1);
+      : nextStart - 1 === previousEnd);
   if (overlap < 0 && !adjoining) {
     return reconciled;
   }
@@ -522,7 +539,7 @@ function reconcileHistoryTail(options: {
   };
 }
 
-function heldHistoryGapSelector(options: {
+function heldHistoryGapCursor(options: {
   previousLeaf: string | null | undefined;
   result: ChatHistoryResult;
   previousMessages: unknown[];
@@ -560,21 +577,15 @@ function heldHistoryGapSelector(options: {
     return null;
   }
   if (next.boundedTail) {
-    const end = previous.totalMessages;
     const start = next.totalMessages - next.nextOffset + 1;
     const last = options.previousMessages.at(-1);
-    if (
-      !end ||
-      readSessionMessageSequence(last) !== end ||
-      readSessionMessageSequence(options.result.messages?.[0]) !== start ||
-      nativeHistoryMessagePosition(last)?.source !== edge?.position.source
-    ) {
+    const end = savedHistoryEnd(last, options.result.messages?.[0], start, previous.totalMessages);
+    if (!end) {
       return null;
     }
-    const missing = start - end - 1;
     const leaf = options.result.sessionInfo?.activeLeafEntryId;
     const changed = leaf && options.previousLeaf && leaf !== options.previousLeaf;
-    const limit = changed ? missing + 1 : missing;
+    const limit = start - end - (changed ? 0 : 1);
     return limit > 0 && limit <= 8 ? { cursor: next.olderCursor, limit } : null;
   }
   const omittedPrefix = previous.hasMore
@@ -598,19 +609,19 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   isCurrent: () => boolean,
   signal: AbortSignal,
 ): Promise<Tail> {
-  const selector = heldHistoryGapSelector({
+  const cursor = heldHistoryGapCursor({
     previousLeaf: state.chatDisplayedLeafEntryId,
     result: tail,
     previousMessages: state.chatMessages,
     previousPagination: state.chatHistoryPagination,
     previousSessionId: state.currentSessionId ?? null,
   });
-  const older = selector
+  const older = cursor
     ? await requestOlderChatHistoryPage(
         client,
         sessionKey,
         requestAgentId,
-        selector,
+        cursor,
         isCurrent,
         signal,
       ).catch(() => undefined)
@@ -618,19 +629,19 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   if (!older || older.windowReset || historySessionId(older) !== historySessionId(tail)) {
     return tail;
   }
-  if (selector?.limit) {
+  if (cursor?.limit) {
     const rows = older.messages ?? [];
     const source = nativeHistoryMessagePosition(tail.messages?.[0])?.source;
-    const first = (readSessionMessageSequence(tail.messages?.[0]) ?? 0) - selector.limit;
+    const first = (readSessionMessageSequence(tail.messages?.[0]) ?? 0) - cursor.limit;
     if (
       (!older.olderCursor && (first !== 1 || older.hasMore)) ||
-      rows.length !== selector.limit ||
+      rows.length !== cursor.limit ||
       rows.some(
         (row, i) =>
           readSessionMessageSequence(row) !== first + i ||
           nativeHistoryMessagePosition(row)?.source !== source,
       ) ||
-      (first === state.chatHistoryPagination.totalMessages &&
+      (first === readSessionMessageSequence(state.chatMessages.at(-1)) &&
         !compactOpeningOverlapsSavedHistory(state, older))
     ) {
       return tail;
@@ -641,7 +652,7 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
     messages: prependUniqueNativeMessages(older.messages ?? [], tail.messages ?? []),
     hasMore: older.hasMore,
     olderCursor: older.olderCursor,
-    nextOffset: selector?.limit ? (tail.nextOffset ?? 0) + selector.limit : older.nextOffset,
+    nextOffset: cursor?.limit ? (tail.nextOffset ?? 0) + cursor.limit : older.nextOffset,
   };
 }
 
