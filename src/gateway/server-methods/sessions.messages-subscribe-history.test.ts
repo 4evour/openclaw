@@ -17,9 +17,9 @@ import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { prepareGatewayRecipientProfile } from "../expected-profile.js";
 import { SerializedJsonArray } from "../serialized-json.js";
 import { createSessionMessageSubscriberRegistry } from "../server-chat-state.js";
-import { handleGatewayRequest } from "../server-methods.js";
+import { createRequestGatewayMethodRegistry, handleGatewayRequest } from "../server-methods.js";
 import { sharingPolicyClient } from "../session-sharing.test-utils.js";
-import { seedHistoryTranscript } from "./chat-history-fixture.test-support.js";
+import { seedHistorySession, seedHistoryTranscript } from "./chat-history-fixture.test-support.js";
 import { requestHistory } from "./chat-history-fixtures.test-support.js";
 import * as historyPages from "./chat-history-pages.js";
 import { createHistoryReadContext } from "./chat-history.test-helpers.js";
@@ -32,6 +32,62 @@ afterEach(() => {
   vi.restoreAllMocks();
   clearRuntimeConfigSnapshot();
 });
+
+it.each(["operator.sessions.read", "operator.read"])(
+  "uses the admitted %s scope for on-demand subscription commands",
+  async (scope) => {
+    await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+      const { cfg, client, subscribers } = await prepareSubscriptionFixture(
+        state,
+        "commands",
+        scope,
+      );
+      cfg.agents = { entries: { main: {} } };
+      await state.writeConfig(cfg);
+      setRuntimeConfigSnapshot(cfg);
+      client.connect.caps = [GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL];
+      const target = await seedHistorySession("command-reader", {
+        visibility: "shared",
+        createdActor: { type: "human", source: "profile", id: "history-owner" },
+      });
+      await seedHistoryTranscript(target, [["first", { role: "user", content: "First" }]]);
+      const commands = [{ name: "status", textAliases: ["/status"] }];
+      const methodRegistry = createRequestGatewayMethodRegistry(sessionSubscriptionHandlers);
+      const context = await createHistoryReadContext({
+        getRuntimeConfig: () => cfg,
+        getGatewayMethodRegistry: () => methodRegistry,
+        subscribeSessionMessageEvents: subscribers.subscribe,
+        readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
+      });
+      prepareGatewayRecipientProfile(client);
+      const respond = vi.fn<RespondFn>();
+      try {
+        await handleGatewayRequest({
+          req: {
+            type: "req",
+            id: "subscribe-commands",
+            method: "sessions.messages.subscribe",
+            params: { key: target.sessionKey, initialHistory: { limit: 10 } },
+          },
+          client,
+          context,
+          methodRegistry,
+          respond,
+          isWebchatConnect: () => true,
+        });
+        const history = asOptionalRecord(
+          asOptionalRecord(respond.mock.calls[0]?.[1])?.initialHistory,
+        );
+        expect(history?.ok).toBe(true);
+        const metadata = asOptionalRecord(asOptionalRecord(history?.payload)?.metadata);
+        expect(metadata?.commands).toEqual(scope === "operator.read" ? undefined : commands);
+      } finally {
+        subscribers.unsubscribeAll(client.connId);
+        await disposeSessionReadContexts();
+      }
+    });
+  },
+);
 
 it.each(["ready", "busy", "failed"] as const)(
   "admits the observer before initial history and retains its receipt when history is %s",

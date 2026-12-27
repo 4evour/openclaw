@@ -47,7 +47,9 @@ import { rpcSourceTesting } from "../sessions/session-lifecycle-admission.test-s
 import { buildPersistedUserTurnMessage } from "../sessions/user-turn-transcript.js";
 import { GATEWAY_CLIENT_MODES, GATEWAY_CLIENT_NAMES } from "../utils/message-channel.js";
 import { getMaxChatHistoryMessagesBytes } from "./chat-history-budget.js";
+import { createExecApprovalPresentation } from "./operator-approval-store.test-support.js";
 import { readWarmChatStartup } from "./server-chat-startup.test-support.js";
+import { createSessionMessageSubscriberRegistry } from "./server-chat-state.js";
 import {
   createDirectChatContext,
   createHistoryEventHandler,
@@ -55,6 +57,7 @@ import {
   createTextTranscriptEvent,
   registerChatConnectionIdentityTest,
 } from "./server-chat.agent-events.test-helpers.js";
+import { createRequestGatewayMethodRegistry } from "./server-methods.js";
 import { createGatewayChatMetadataRuntime } from "./server-methods/chat-metadata-runtime.js";
 import {
   createQueuedFollowupFixtureForTest,
@@ -66,6 +69,7 @@ import {
   disposeSessionReadContexts,
   initializeSessionReadContext,
 } from "./server-methods/sessions-read-cache.test-support.js";
+import { sessionSubscriptionHandlers } from "./server-methods/sessions-subscriptions.js";
 import type {
   GatewayRequestContext,
   GatewayRequestHandlerOptions,
@@ -94,6 +98,7 @@ import {
   type ChatSessionDirectoryOptions,
   type StoredChatSessionEntry as StoredSessionEntry,
 } from "./server.chat-session-store.test-support.js";
+import { sharingPolicyClient } from "./session-sharing.test-utils.js";
 import type { GatewaySessionsDefaults } from "./session-utils.types.js";
 import { loadGatewayTestConfig } from "./test-helpers.config-runtime.js";
 import {
@@ -783,6 +788,77 @@ describe("gateway server chat", () => {
       expect(
         (responses[0]?.payload as { inFlightRun?: unknown } | undefined)?.inFlightRun,
       ).toMatchObject({ runId: "run-writer", text: "writer partial" });
+      const text = "live reply ".repeat(1200);
+      context.chatRunState.getOrCreate("run-writer").buffer = text;
+      const commands = [{ name: "status", textAliases: ["/status"] }];
+      context.readChatStartupProjection = async () => ({
+        metadata: { commands, swarmEnabled: false },
+      });
+      const replay = {
+        sessionKey: "agent:writer:notes",
+        updatedAtMs: 1,
+        truncated: false,
+        approvals: [
+          {
+            status: "pending" as const,
+            id: "pending-review",
+            urlPath: "/approvals/pending-review",
+            createdAtMs: 1,
+            expiresAtMs: 60_001,
+            presentation: createExecApprovalPresentation("echo review"),
+          },
+        ],
+      };
+      for (const scope of ["operator.sessions.read", "operator.read"]) {
+        const client = sharingPolicyClient({
+          deviceId: "reviewer",
+          scopes: [scope, "operator.approvals"],
+        });
+        client.connect.caps = ["chat-subscription-tail-v1"];
+        if (scope === "operator.read") {
+          const registry = createRequestGatewayMethodRegistry();
+          context.getGatewayMethodRegistry = () => registry;
+          context.unavailableGatewayMethods = new Set(["commands.list"]);
+        }
+        const release = vi.fn();
+        context.listSessionPendingApprovals = async () => ({
+          replay,
+          isCurrent: () => true,
+          release,
+        });
+        context.subscribeSessionMessageEvents = createSessionMessageSubscriberRegistry().subscribe;
+        const subscribe = "sessions.messages.subscribe";
+        const params = {
+          key: replay.sessionKey,
+          includeApprovals: true,
+          initialHistory: { maxBytes: 256 * 1024 },
+        };
+        const results: CapturedChatResponse[] = [];
+        await expectDefined(
+          sessionSubscriptionHandlers[subscribe],
+          subscribe,
+        )({
+          params,
+          req: { type: "req", id: "subscription", method: subscribe, params },
+          context,
+          client: { ...client, connId: "reviewer" },
+          isWebchatConnect: () => true,
+          respond: captureChatResponse(results),
+        });
+        expect(results).toMatchObject([
+          {
+            ok: true,
+            payload: {
+              approvalReplay: replay,
+              initialHistory: {
+                ok: true,
+                payload: { inFlightRun: { runId: "run-writer", text }, metadata: { commands } },
+              },
+            },
+          },
+        ]);
+        expect(release).toHaveBeenCalledOnce();
+      }
     } finally {
       source?.release();
       testState.sessionConfig = undefined;

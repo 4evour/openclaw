@@ -10,6 +10,23 @@ import {
 } from "./chat-history-response-page.js";
 import { readChatHistoryMessageSeq } from "./session-history-tail.js";
 
+it("keeps full-size history rows complete and chronological without a smaller page budget", () => {
+  const messages = ["first", "second", "third"].map((text, index) => ({
+    role: index % 2 ? "assistant" : "user",
+    content: [{ type: "text", text: text.repeat(4000) }],
+    __openclaw: { id: text, seq: index + 1 },
+  }));
+  const page = prepareChatHistoryResponsePage(
+    {
+      messages: structuredClone(messages),
+      pagination: { offset: 0, totalMessages: 3, rawPageMessages: 3 },
+    },
+    { entry: undefined, maxHistoryBytes: 256 * 1024, messageId: undefined },
+  );
+  expect(page.messages).toEqual(messages);
+  expect(page.hasMore).toBe(false);
+});
+
 it("defers only native display pages and keeps their pagination until final encoding", () => {
   const params: ChatHistoryPageParams = {
     encodeResponse: true,

@@ -307,7 +307,13 @@ export async function buildBrowserGatewayConnectPlan({
           "terminal-session-metadata",
           "terminal-upload-path-style",
           "tool-events",
-          ...(webClient ? ["compact-tool-events", "google-live-interactions-webrtc"] : []),
+          ...(webClient
+            ? [
+                "compact-tool-events",
+                "google-live-interactions-webrtc",
+                "chat-subscription-tail-v1",
+              ]
+            : []),
           "chat-only-assistant-text",
           "chat-queue-status",
           ...(!nativeAuth ? ["chat-history-compact-delta-v1"] : []),
