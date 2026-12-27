@@ -44,6 +44,7 @@ export type ChatHistoryPagination =
   | { hasMore: false; totalMessages?: number; completeSnapshot?: true }
   | {
       hasMore: true;
+      boundedTail?: true;
       olderCursor?: string;
       needsBoundary?: true;
       nextOffset?: number;
@@ -62,6 +63,7 @@ export function trimmedChatHistoryPagination(
   return {
     hasMore: true,
     needsBoundary: true,
+    ...(pagination.hasMore && pagination.boundedTail ? { boundedTail: true } : {}),
     ...(pagination.totalMessages !== undefined ? { totalMessages: pagination.totalMessages } : {}),
   };
 }
@@ -77,7 +79,8 @@ export function sameChatHistoryPagination(
     return (
       left.nextOffset === right.nextOffset &&
       left.olderCursor === right.olderCursor &&
-      left.needsBoundary === right.needsBoundary
+      left.needsBoundary === right.needsBoundary &&
+      left.boundedTail === right.boundedTail
     );
   }
   return !left.hasMore && !right.hasMore && left.completeSnapshot === right.completeSnapshot;

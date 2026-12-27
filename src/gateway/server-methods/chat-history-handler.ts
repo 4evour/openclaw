@@ -622,6 +622,7 @@ export async function handleChatHistoryRequest({
         sessionId,
         messages,
         ...responseFields,
+        ...(params.recentTail ? { boundedTail: true } : {}),
         pendingInputs,
         ...(inputReceipts ? { inputReceipts, inputConsumptions } : {}),
         ...(supportsDelta && historyPage.deltaCursor

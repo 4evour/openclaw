@@ -9,6 +9,7 @@ import {
   nativeHistoryMessage,
   nativeHistorySeq,
 } from "./chat-pane-history.test-support.ts";
+import { applyChatCacheSnapshot } from "./session-message-cache.ts";
 import { contact } from "./test-helpers/chat-transcript-native.tsx";
 
 const page = (seq: number, nextOffset: number, hasMore = true): ChatHistoryResult => ({
@@ -44,6 +45,43 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+it.each(["wheel", "keyboard", "touch"] as const)(
+  "waits for %s before paging an underfilled byte-limited history",
+  async (input) => {
+    const { pane, state, thread, request, evaluate, setHeight } = setup();
+    applyChatCacheSnapshot(state, {
+      messages: state.chatMessages,
+      sessionId: "current",
+      pagination: { hasMore: true, olderCursor: "older-2", boundedTail: true },
+    });
+    chatHistoryRequests(state).compactOpeningSessionKey = state.sessionKey;
+    vi.spyOn(pane.transcript, "hasMessageRows", "get").mockReturnValue(true);
+    expect(pane.evaluateHistoryEdge(true)).toBeFalsy();
+    setHeight(450);
+    await evaluate();
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce({ ...page(2, 1, false), sessionId: "current" });
+    for (const type of ["wheel", "keydown", "touchstart", "touchmove"]) {
+      thread.addEventListener(type, (event) => pane.handleTranscriptHistoryIntent(event));
+    }
+    if (input === "wheel") {
+      thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+    } else if (input === "keyboard") {
+      thread.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp" }));
+    } else {
+      for (const [type, y] of [
+        ["touchstart", 100],
+        ["touchmove", 112],
+      ] as const) {
+        thread.dispatchEvent(new TouchEvent(type, { touches: [contact(1, thread, 100, y)] }));
+      }
+    }
+    expect(request.mock.calls[0]?.[1]).toMatchObject({ cursor: "older-2" });
+    await pane.loadOlderMessages();
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
 
 it("reuses the observed scroll offset until a resized viewport reaches the start", async () => {
   const { pane, thread, request, setHeight, evaluate } = setup();

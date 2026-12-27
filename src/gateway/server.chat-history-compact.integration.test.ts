@@ -2,28 +2,25 @@ import assert from "node:assert/strict";
 import { rawDataToString } from "@openclaw/gateway-client/websocket-data";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { expect, test, vi } from "vitest";
-import {
-  GATEWAY_CLIENT_CAPS,
-  GATEWAY_CLIENT_IDS,
-  GATEWAY_CLIENT_MODES,
-} from "../../packages/gateway-protocol/src/client-info.js";
+import { GATEWAY_CLIENT_CAPS } from "../../packages/gateway-protocol/src/client-info.js";
+import type { SessionsMessagesSubscribeParams } from "../../packages/gateway-protocol/src/schema/sessions.js";
 import {
   buildSlashCommandsFromEntries,
   type SlashCommandDef,
 } from "../../ui/src/lib/chat/commands.ts";
 import { refreshSlashCommands } from "../../ui/src/lib/chat/slash-command-catalog.ts";
+import { syncSelectedSessionMessageSubscription } from "../../ui/src/pages/chat/chat-history-subscription.ts";
 import { loadChatHistory } from "../../ui/src/pages/chat/chat-history.ts";
 import { makeChatHost } from "../../ui/src/pages/chat/chat-host.test-support.ts";
 import {
   applyChatCacheSnapshot,
   cacheChatSessionSnapshot,
 } from "../../ui/src/pages/chat/session-message-cache.ts";
-import { createTestGatewayClient } from "../../ui/src/test-helpers/gateway-client.ts";
 import {
   appendTranscriptMessage,
   appendTranscriptMessages,
 } from "../config/sessions/session-accessor.js";
-import { LOOPBACK_PORT_PROBE_HOSTS } from "../infra/ports-probe.js";
+import * as auth from "./server.auth.test-helpers.js";
 import { startGatewayServerHarness, type GatewayServerHarness } from "./server.e2e-ws-harness.js";
 import { loadGatewaySessionEntryReadOnlyAsync } from "./session-utils-store.js";
 import { installGatewayTestHooks, rpcReq } from "./test-helpers.js";
@@ -119,16 +116,14 @@ test("reconnects over the Gateway with legacy and compact cursor envelopes", asy
   expect(compactUi.currentSessionId).toBe(scope.sessionId);
 });
 
-test.each([GATEWAY_CLIENT_IDS.IOS_APP, GATEWAY_CLIENT_IDS.ANDROID_APP])(
-  "keeps complete initial history in order without an opt-in for %s",
-  async (id) => {
+test.each([
+  { id: auth.GATEWAY_CLIENT_NAMES.IOS_APP, platform: "ios" },
+  { id: auth.GATEWAY_CLIENT_NAMES.ANDROID_APP, platform: "android" },
+])(
+  "keeps complete initial history in order without an opt-in for $id",
+  async ({ id, platform }) => {
     const { ws } = await harness.openClient({
-      client: {
-        id,
-        mode: GATEWAY_CLIENT_MODES.UI,
-        platform: id === GATEWAY_CLIENT_IDS.IOS_APP ? "ios" : "android",
-        version: "1.0.0",
-      },
+      client: { id, platform, mode: auth.GATEWAY_CLIENT_MODES.UI, version: "1.0.0" },
     });
     const key = "agent:main:native-history-" + id;
     const scope = await createTranscriptScope(ws, key);
@@ -142,18 +137,18 @@ test.each([GATEWAY_CLIENT_IDS.IOS_APP, GATEWAY_CLIENT_IDS.ANDROID_APP])(
     const history = readSubscriptionHistory(response);
     expect(history.messages.map(rowContent)).toEqual(rows);
     expect(history.hasMore).toBe(false);
+    expect(history.boundedTail).toBeUndefined();
   },
 );
+
+function sampleBlock(index: number, repeat: number) {
+  return { type: "text", text: `Row ${index + 1} ${"sample ".repeat(repeat)} end` };
+}
 
 function historyRows(count: number, lastRepeat: number) {
   return Array.from({ length: count }, (_, index) => ({
     role: index % 2 === 0 ? "user" : "assistant",
-    content: [
-      {
-        type: "text",
-        text: `Row ${index + 1} ${"sample ".repeat(index === count - 1 ? lastRepeat : 570)} end`,
-      },
-    ],
+    content: [sampleBlock(index, index === count - 1 ? lastRepeat : 570)],
   }));
 }
 
@@ -163,37 +158,42 @@ function rowContent(value: unknown) {
 }
 
 test("bounds only the opted-in browser subscription and pages back complete rows", async () => {
-  const client = {
-    id: GATEWAY_CLIENT_IDS.CONTROL_UI,
-    mode: GATEWAY_CLIENT_MODES.WEBCHAT,
-    platform: "web",
-    version: "1.0.0",
+  const browser = {
+    client: auth.CONTROL_UI_CLIENT,
+    browserOrigin: auth.originForPort(harness.port),
   };
-  const browserOrigin = `http://${LOOPBACK_PORT_PROBE_HOSTS[0]}:${harness.port}`;
   const { ws, hello } = await harness.openClient({
-    browserOrigin,
-    client,
+    ...browser,
     caps: [GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL, GATEWAY_CLIENT_CAPS.APPROVALS],
   });
-  const legacy = await harness.openClient({ browserOrigin, client });
+  const legacy = await harness.openClient(browser);
   const key = "agent:main:browser-history";
   const scope = await createTranscriptScope(ws, key);
-  expect((await rpcReq(ws, "chat.metadata", { sessionKey: key })).ok).toBe(true);
+  const read = async (method: string, params: unknown) => {
+    const { ok, payload } = await rpcReq(ws, method, params);
+    expect(ok).toBe(true);
+    assert(payload);
+    return payload;
+  };
+  await read("chat.metadata", { sessionKey: key });
   const expected = historyRows(20, 1040);
   await appendTranscriptMessages(scope, { messages: expected.map((message) => ({ message })) });
   const request = { limit: 80, maxBytes: 256 * 1024 };
-  const startup = await rpcReq(ws, "chat.startup", { sessionKey: key, ...request });
-  expect(startup.ok).toBe(true);
-  const direct = asOptionalRecord(startup.payload);
-  assert(Array.isArray(direct?.messages));
+  const direct = await read("chat.startup", { sessionKey: key, ...request });
+  assert(Array.isArray(direct.messages));
   expect(direct.messages.map(rowContent)).toEqual(expected);
-  const subscribe = { key, subscriptionId: "foreground", includeApprovals: true };
-  const baseline = await rpcReq(legacy.ws, "sessions.messages.subscribe", {
-    ...subscribe,
-    initialHistory: { ...request, knownState: {} },
-  });
-  const baselinePage = readSubscriptionHistory(baseline);
+  type InitialHistory = SessionsMessagesSubscribeParams["initialHistory"];
+  const subscribe = (socket: typeof ws, initialHistory: InitialHistory, approvals = false) =>
+    rpcReq(socket, "sessions.messages.subscribe", {
+      key,
+      ...(approvals ? { subscriptionId: "foreground", includeApprovals: true } : {}),
+      initialHistory: { ...request, ...initialHistory },
+    });
+  const baselinePage = readSubscriptionHistory(
+    await subscribe(legacy.ws, { knownState: {} }, true),
+  );
   expect(baselinePage.messages.map(rowContent)).toEqual(expected);
+  expect(baselinePage.boundedTail).toBeUndefined();
   const revision = asOptionalRecord(baselinePage.stateRevision)?.commands;
   assert(typeof revision === "string");
   const catalog = asOptionalRecord(baselinePage.metadata)?.commands;
@@ -208,14 +208,12 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     }
   });
   const readTail = async (knownState?: { commands?: string }) => {
-    const response = await rpcReq(ws, "sessions.messages.subscribe", {
-      ...subscribe,
-      initialHistory: { ...request, knownState },
-    });
+    const response = await subscribe(ws, { knownState }, true);
     expect(response.payload).toMatchObject({
       approvalReplay: { sessionKey: key, approvals: [], truncated: false },
     });
     const page = readSubscriptionHistory(response);
+    expect(page.boundedTail).toBe(true);
     const frameBytes = frames.get(response.id);
     assert(frameBytes !== undefined);
     const tailBytes = Buffer.byteLength(JSON.stringify(page.messages));
@@ -232,38 +230,37 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     );
     return page;
   };
+  const current = { commands: revision };
   await readTail();
-  await readTail({ commands: revision });
+  await readTail(current);
   await readTail({ commands: "stale" });
   const tail = await readTail({});
-  const cursor = tail.deltaCursor;
+  const { deltaCursor: cursor, olderCursor, nextOffset } = tail;
   assert(typeof cursor === "string");
-  assert(typeof tail.olderCursor === "string" || typeof tail.nextOffset === "number");
-  const older = await rpcReq(ws, "chat.history", {
+  assert(typeof olderCursor === "string" || typeof nextOffset === "number");
+  const olderPage = await read("chat.history", {
     sessionKey: key,
-    ...(typeof tail.olderCursor === "string"
-      ? { cursor: tail.olderCursor }
-      : { offset: tail.nextOffset }),
+    ...(typeof olderCursor === "string" ? { cursor: olderCursor } : { offset: nextOffset }),
   });
-  expect(older.ok).toBe(true);
-  const olderPage = asOptionalRecord(older.payload);
-  assert(Array.isArray(olderPage?.messages));
+  assert(Array.isArray(olderPage.messages));
   expect([...olderPage.messages, ...tail.messages].map(rowContent)).toEqual(expected);
-  const listCommands = vi.fn(async (method: string, params: unknown) => {
-    const response = await rpcReq(ws, method, params);
-    return response.payload;
+  const ui = makeChatHost({ sessionKey: key, requestHandlers: {} });
+  vi.spyOn(ui.sessions, "subscribeMessages").mockResolvedValueOnce({
+    key,
+    agentId: null,
+    initialHistory: { ok: true, payload: tail },
   });
-  const slashClient = createTestGatewayClient(listCommands);
-  Object.defineProperty(slashClient, "hello", { value: hello });
+  const admission = syncSelectedSessionMessageSubscription(ui, { initialHistory: true });
+  await loadChatHistory(ui, { startup: true, deferBranches: true });
+  expect(await admission).toBe(true);
+  expect(ui.chatHistoryPagination).toMatchObject({ hasMore: true, boundedTail: true });
+  expect(ui.request).not.toHaveBeenCalled();
+  ui.request.mockImplementation(read);
+  Object.defineProperty(ui.client, "hello", { value: hello });
   const onResolved = vi.fn<(commands: readonly SlashCommandDef[]) => void>();
-  await refreshSlashCommands({
-    client: slashClient,
-    agentId: "main",
-    sessionKey: key,
-    onResolved,
-  });
+  await refreshSlashCommands({ client: ui.client, agentId: "main", sessionKey: key, onResolved });
   expect(onResolved).toHaveBeenCalledOnce();
-  expect(listCommands).toHaveBeenCalledExactlyOnceWith(
+  expect(ui.request).toHaveBeenCalledExactlyOnceWith(
     "commands.list",
     expect.objectContaining({ sessionKey: key, agentId: "main", includeArgs: true }),
   );
@@ -274,46 +271,36 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   );
   const missed = historyRows(2, 890);
   await appendTranscriptMessages(scope, { messages: missed.map((message) => ({ message })) });
-  const delta = readSubscriptionHistory(
-    await rpcReq(ws, "sessions.messages.subscribe", {
-      key,
-      initialHistory: { ...request, cursor, knownState: { commands: revision } },
-    }),
-  );
+  const delta = readSubscriptionHistory(await subscribe(ws, { cursor, knownState: current }));
   expect(delta.kind).toBe("delta");
   expect(delta.messages.map((entry) => rowContent(asOptionalRecord(entry)?.message))).toEqual(
     missed,
   );
-  const stale = await rpcReq(ws, "sessions.messages.subscribe", {
-    key,
-    initialHistory: { ...request, cursor: "stale" },
-  });
+  const stale = await subscribe(ws, { cursor: "stale" });
   expect(stale).toMatchObject({
     ok: true,
     payload: { initialHistory: { ok: true, payload: { kind: "reset" } } },
   });
-  const oversized = {
-    role: "assistant",
-    content: Array.from({ length: 3 }, () => ({ type: "text", text: "sample ".repeat(650) })),
-  };
-  await appendTranscriptMessage(scope, { message: oversized });
-  for (const maxBytes of [request.maxBytes, 2048]) {
-    const response = await rpcReq(ws, "sessions.messages.subscribe", {
-      key,
-      initialHistory: { ...request, maxBytes },
-    });
-    const page = readSubscriptionHistory(response);
-    expect(frames.get(response.id)).toBeLessThan(12_000);
-    expect(Buffer.byteLength(JSON.stringify(page.messages))).toBeLessThanOrEqual(
-      Math.min(8 * 1024, maxBytes),
-    );
-    const meta = asOptionalRecord(asOptionalRecord(page.messages.at(-1))?.["__openclaw"]);
-    expect(meta?.reason).toBe("oversized");
-    assert(typeof meta?.id === "string");
-    expect(page.hasMore).toBe(true);
-    const recovered = await rpcReq(ws, "chat.message.get", { sessionKey: key, messageId: meta.id });
-    expect(recovered.ok).toBe(true);
-    expect(rowContent(asOptionalRecord(recovered.payload)?.message)).toEqual(oversized);
+  for (const role of ["assistant", "user"]) {
+    const oversized = {
+      role,
+      content: Array.from({ length: 3 }, (_, index) => sampleBlock(index, 650)),
+    };
+    await appendTranscriptMessage(scope, { message: oversized });
+    for (const maxBytes of [request.maxBytes, 2048]) {
+      const response = await subscribe(ws, { maxBytes });
+      const page = readSubscriptionHistory(response);
+      expect(frames.get(response.id)).toBeLessThan(12_000);
+      expect(Buffer.byteLength(JSON.stringify(page.messages))).toBeLessThanOrEqual(
+        Math.min(8 * 1024, maxBytes),
+      );
+      const meta = asOptionalRecord(asOptionalRecord(page.messages.at(-1))?.["__openclaw"]);
+      expect(meta?.reason).toBe("oversized");
+      assert(typeof meta?.id === "string");
+      expect(page.hasMore).toBe(true);
+      const result = await read("chat.message.get", { sessionKey: key, messageId: meta.id });
+      expect(rowContent(result.message)).toEqual(oversized);
+    }
   }
 });
 

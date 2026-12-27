@@ -308,6 +308,9 @@ export abstract class ChatPaneHistory extends ChatPaneSnapshotHydration {
         return;
       }
       this.#historyViewportFillAttempted = true;
+      if (state.chatHistoryPagination.hasMore && state.chatHistoryPagination.boundedTail) {
+        return false;
+      }
     }
     this.historyReaderIntent = false;
     if (readerIntent) {

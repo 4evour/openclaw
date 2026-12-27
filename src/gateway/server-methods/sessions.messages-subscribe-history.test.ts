@@ -11,19 +11,24 @@ import {
   appendTranscriptMessage,
   upsertSessionEntryCore,
 } from "../../config/sessions/session-accessor.js";
+import { resolvePhysicalSessionStorePath } from "../../config/sessions/session-store-path.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { WorkerTaskError } from "../../infra/worker-task-pool.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { prepareGatewayRecipientProfile } from "../expected-profile.js";
+import { createPendingRecord } from "../operator-approval-session-events.test-support.js";
+import { projectOperatorApprovalSnapshot } from "../operator-approval-snapshot.js";
 import { SerializedJsonArray } from "../serialized-json.js";
 import { createSessionMessageSubscriberRegistry } from "../server-chat-state.js";
 import { createRequestGatewayMethodRegistry, handleGatewayRequest } from "../server-methods.js";
 import { sharingPolicyClient } from "../session-sharing.test-utils.js";
-import { seedHistorySession, seedHistoryTranscript } from "./chat-history-fixture.test-support.js";
+import { historyPayload, seedHistoryTranscript } from "./chat-history-fixture.test-support.js";
 import { requestHistory } from "./chat-history-fixtures.test-support.js";
 import * as historyPages from "./chat-history-pages.js";
 import { createHistoryReadContext } from "./chat-history.test-helpers.js";
+import { registerActiveRpcSourceForTest } from "./rpc-source-fixtures.test-support.js";
 import { disposeSessionReadContexts } from "./sessions-read-cache.test-support.js";
+import { ownedSessionEntry } from "./sessions-read-fixture.test-support.js";
 import { sessionSubscriptionHandlers } from "./sessions-subscriptions.js";
 import { prepareSubscriptionFixture } from "./sessions.messages-subscribe-wait.test-support.js";
 import type { RespondFn } from "./types.js";
@@ -33,55 +38,76 @@ afterEach(() => {
   clearRuntimeConfigSnapshot();
 });
 
-it.each(["operator.sessions.read", "operator.read"])(
-  "uses the admitted %s scope for on-demand subscription commands",
-  async (scope) => {
+it.each([
+  { scope: "operator.sessions.read", catalog: "available" },
+  { scope: "operator.read", catalog: "available" },
+  { scope: "operator.sessions.read", catalog: "missing" },
+  { scope: "operator.read", catalog: "missing" },
+  { scope: "operator.read", catalog: "unavailable" },
+])(
+  "uses the admitted $scope scope for on-demand subscription commands ($catalog)",
+  async ({ scope, catalog }) => {
     await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
-      const { cfg, client, subscribers } = await prepareSubscriptionFixture(
-        state,
-        "commands",
-        scope,
-      );
-      cfg.agents = { entries: { main: {} } };
+      const fixture = await prepareSubscriptionFixture(state, "commands", scope);
+      const { cfg, client, subscribers } = fixture;
+      cfg.agents = { ownership: "explicit", entries: { main: {}, writer: {} } };
       await state.writeConfig(cfg);
       setRuntimeConfigSnapshot(cfg);
       client.connect.caps = [GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL];
-      const target = await seedHistorySession("command-reader", {
-        visibility: "shared",
-        createdActor: { type: "human", source: "profile", id: "history-owner" },
-      });
+      const sessionKey = "agent:writer:notes";
+      const target = { agentId: "writer", sessionKey, sessionId: "sess-writer" };
+      const entry = ownedSessionEntry(target.sessionId, Date.now(), "history-owner");
+      await upsertSessionEntryCore(target, entry);
       await seedHistoryTranscript(target, [["first", { role: "user", content: "First" }]]);
       const commands = [{ name: "status", textAliases: ["/status"] }];
       const methodRegistry = createRequestGatewayMethodRegistry(sessionSubscriptionHandlers);
-      const context = await createHistoryReadContext({
-        getRuntimeConfig: () => cfg,
-        getGatewayMethodRegistry: () => methodRegistry,
-        subscribeSessionMessageEvents: subscribers.subscribe,
-        readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
-      });
-      prepareGatewayRecipientProfile(client);
-      const respond = vi.fn<RespondFn>();
+      const approval = projectOperatorApprovalSnapshot(createPendingRecord(), "");
+      assert(approval?.status === "pending");
+      const replay = { sessionKey, updatedAtMs: 1, truncated: false, approvals: [approval] };
+      const release = vi.fn();
+      const runId = "run-writer";
+      const text = "live reply ".repeat(1200);
+      const storeScope = resolvePhysicalSessionStorePath(target, cfg);
+      const source = await registerActiveRpcSourceForTest(
+        runId,
+        { projectSessionActive: true },
+        { ...target, storeScope },
+      );
       try {
+        const context = await createHistoryReadContext({
+          getRuntimeConfig: () => cfg,
+          getGatewayMethodRegistry: catalog === "missing" ? undefined : () => methodRegistry,
+          unavailableGatewayMethods:
+            catalog === "unavailable" ? new Set(["commands.list"]) : undefined,
+          subscribeSessionMessageEvents: subscribers.subscribe,
+          listSessionPendingApprovals: async () => ({ replay, isCurrent: () => true, release }),
+          readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
+        });
+        prepareGatewayRecipientProfile(client);
+        expect(client.preparedSessionProfile?.role).toBe("view");
+        context.chatRunState.getOrCreate(runId).buffer = text;
+        const respond = vi.fn<RespondFn>();
+        const initialHistory = { limit: 10, maxBytes: 256 * 1024 };
+        const params = { key: sessionKey, includeApprovals: true, initialHistory };
         await handleGatewayRequest({
-          req: {
-            type: "req",
-            id: "subscribe-commands",
-            method: "sessions.messages.subscribe",
-            params: { key: target.sessionKey, initialHistory: { limit: 10 } },
-          },
+          req: { type: "req", id: "subscription", method: "sessions.messages.subscribe", params },
           client,
           context,
           methodRegistry,
           respond,
           isWebchatConnect: () => true,
         });
-        const history = asOptionalRecord(
-          asOptionalRecord(respond.mock.calls[0]?.[1])?.initialHistory,
-        );
-        expect(history?.ok).toBe(true);
+        const response = historyPayload(respond);
+        const history = asOptionalRecord(response.initialHistory);
+        expect(history?.ok, JSON.stringify(history?.error)).toBe(true);
+        expect(response.approvalReplay).toEqual(replay);
+        expect(history?.payload).toMatchObject({ inFlightRun: { runId, text } });
         const metadata = asOptionalRecord(asOptionalRecord(history?.payload)?.metadata);
-        expect(metadata?.commands).toEqual(scope === "operator.read" ? undefined : commands);
+        const onDemand = scope === "operator.read" && catalog === "available";
+        expect(metadata?.commands).toEqual(onDemand ? undefined : commands);
+        expect(release).toHaveBeenCalledOnce();
       } finally {
+        source.release();
         subscribers.unsubscribeAll(client.connId);
         await disposeSessionReadContexts();
       }

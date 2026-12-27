@@ -42,6 +42,7 @@ const completePaginationSchema = json.object(
 const morePaginationSchema = json.object(
   {
     hasMore: json.literal(true),
+    boundedTail: json.optionalTrue,
     nextOffset: json.optionalNonnegative,
     olderCursor: json.optional(json.nonemptyText),
     needsBoundary: json.optionalTrue,

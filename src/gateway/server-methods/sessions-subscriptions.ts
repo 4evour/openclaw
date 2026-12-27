@@ -1,6 +1,7 @@
 import {
   GATEWAY_CLIENT_CAPS,
   GATEWAY_CLIENT_IDS,
+  GATEWAY_CLIENT_MODES,
   hasGatewayClientCap,
 } from "../../../packages/gateway-protocol/src/client-info.js";
 import {
@@ -129,6 +130,7 @@ export const sessionSubscriptionHandlers: GatewayRequestHandlers = {
       const recentHistoryIntent =
         params.initialHistory &&
         client?.connect.client.id === GATEWAY_CLIENT_IDS.CONTROL_UI &&
+        client.connect.client.mode === GATEWAY_CLIENT_MODES.WEBCHAT &&
         params.initialHistory.cursor === undefined &&
         hasGatewayClientCap(client.connect.caps, GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL)
           ? {

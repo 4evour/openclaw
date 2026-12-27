@@ -502,6 +502,7 @@ function reconcileHistoryTail(options: {
   if (unavailable && prefix.length === 0) {
     return reconciled;
   }
+  const boundedTail = options.previousPagination.hasMore && options.nextPagination.boundedTail;
   const previousStart = retainedRawHistoryStart(options.previousPagination);
   const nextOffset =
     previousStart !== null && typeof nextTotal === "number"
@@ -512,6 +513,7 @@ function reconcileHistoryTail(options: {
     messages: [...prefix, ...messages],
     pagination: {
       ...options.previousPagination,
+      ...(boundedTail ? { boundedTail } : {}),
       ...(unavailable ? { needsBoundary: true as const } : {}),
       ...(nextTotal !== undefined ? { totalMessages: nextTotal } : {}),
       ...(options.previousPagination.hasMore && nextOffset !== undefined ? { nextOffset } : {}),
@@ -528,6 +530,7 @@ function heldHistoryGapCursor(options: {
   const next = resolveChatHistoryPagination(options.result);
   if (
     !next.hasMore ||
+    next.boundedTail ||
     !next.olderCursor ||
     next.nextOffset === undefined ||
     next.totalMessages === undefined ||
