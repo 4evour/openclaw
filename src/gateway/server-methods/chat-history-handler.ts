@@ -82,8 +82,6 @@ import { resolveGatewayModelSelectionPolicy } from "./session-model-selection-po
 import type { GatewayRequestHandlerOptions, GatewayRequestHandlers } from "./types.js";
 import { assertValidParams, defineValidatedGatewayHandler } from "./validation.js";
 
-const RECENT_HISTORY_TAIL_BYTES = 8 * 1024;
-
 export async function handleChatHistoryRequest({
   params,
   respond,
@@ -110,7 +108,7 @@ export async function handleChatHistoryRequest({
     limit,
     offset,
     cursor,
-    knownState,
+    knownState = params.commandsOnDemand ? {} : undefined,
     messageId: wireMessageId,
     sessionId: wireSessionId,
     maxChars,
@@ -206,9 +204,7 @@ export async function handleChatHistoryRequest({
     const max = limit ?? 200;
     const maxHistoryBytes = Math.min(maxBytes ?? Infinity, getMaxChatHistoryMessagesBytes());
     const maxResponseBytes = Math.min(maxBytes ?? 512 * 1024, maxHistoryBytes);
-    const pageBytes = params.recentTail
-      ? Math.min(maxResponseBytes, RECENT_HISTORY_TAIL_BYTES)
-      : maxResponseBytes;
+    const pageBytes = params.recentTail ? Math.min(maxResponseBytes, 8192) : maxResponseBytes;
     const effectiveMaxChars = resolveEffectiveChatHistoryMaxChars(maxChars);
     const projectMentions = createChannelMentionProjector(context, client, canonicalKey);
     const encodeResponse = acceptsSerializedJson === true && method === req.method;
@@ -298,23 +294,26 @@ export async function handleChatHistoryRequest({
       },
     ) => {
       const projected = projectOperatorModelRead(modelReadScope, payload);
-      if (knownState === undefined && !params.commandsOnDemand) {
+      if (knownState === undefined) {
         return projected;
       }
-      const commandsRevision = startupMetadata ? startupProjection?.commandsRevision : undefined;
-      const commandsCurrent = commandsRevision && knownState?.commands === commandsRevision;
-      const deferCommands =
+      const deferDeltaCommands =
+        controlUi &&
+        projected.kind === "delta" &&
         projected.metadata !== undefined &&
-        ((params.commandsOnDemand && !commandsCurrent) ||
-          (controlUi &&
-            projected.kind === "delta" &&
-            knownState?.commands === undefined &&
-            hasGatewayClientCap(
-              client?.connect.caps,
-              GATEWAY_CLIENT_CAPS.CHAT_CURSOR_COMMANDS_ON_DEMAND,
-            )));
+        knownState.commands === undefined &&
+        hasGatewayClientCap(
+          client?.connect.caps,
+          GATEWAY_CLIENT_CAPS.CHAT_CURSOR_COMMANDS_ON_DEMAND,
+        );
+      const deferCommands =
+        deferDeltaCommands ||
+        (params.commandsOnDemand &&
+          projected.metadata !== undefined &&
+          (!knownState.commands || knownState.commands !== startupProjection?.commandsRevision));
       const stateRevision = {
-        commands: deferCommands ? undefined : commandsRevision,
+        commands:
+          startupMetadata && !deferCommands ? startupProjection?.commandsRevision : undefined,
         pendingInputs: sha256StableValue(projected.pendingInputs).digest,
         sessionInfo: projected.sessionInfo
           ? sha256StableValue({ ...projected.sessionInfo, snapshotAt: undefined }).digest
@@ -323,7 +322,8 @@ export async function handleChatHistoryRequest({
       return {
         ...projected,
         stateRevision,
-        ...(deferCommands || commandsCurrent
+        ...(deferCommands ||
+        (stateRevision.commands && knownState.commands === stateRevision.commands)
           ? { metadata: { ...projected.metadata, commands: undefined } }
           : {}),
         ...(deltaCursor !== undefined && knownState?.pendingInputs === stateRevision.pendingInputs

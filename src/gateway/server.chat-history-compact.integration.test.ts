@@ -4,10 +4,7 @@ import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { expect, test, vi } from "vitest";
 import { GATEWAY_CLIENT_CAPS } from "../../packages/gateway-protocol/src/client-info.js";
 import type { SessionsMessagesSubscribeParams } from "../../packages/gateway-protocol/src/schema/sessions.js";
-import {
-  buildSlashCommandsFromEntries,
-  type SlashCommandDef,
-} from "../../ui/src/lib/chat/commands.ts";
+import { buildSlashCommandsFromEntries } from "../../ui/src/lib/chat/commands.ts";
 import { refreshSlashCommands } from "../../ui/src/lib/chat/slash-command-catalog.ts";
 import { syncSelectedSessionMessageSubscription } from "../../ui/src/pages/chat/chat-history-subscription.ts";
 import { loadChatHistory } from "../../ui/src/pages/chat/chat-history.ts";
@@ -34,26 +31,22 @@ installGatewayTestHooks({
   cleanup: async () => harness?.close(),
 });
 
-async function createTranscriptScope(ws: Parameters<typeof rpcReq>[0], key: string) {
-  const created = await rpcReq(ws, "sessions.create", { key, agentId: "main" });
-  expect(created.ok).toBe(true);
-  const stored = await loadGatewaySessionEntryReadOnlyAsync(key, { agentId: "main" });
-  assert(stored.entry?.sessionId);
-  return {
-    agentId: "main",
-    sessionKey: key,
-    sessionId: stored.entry.sessionId,
-    storePath: stored.storePath,
-  };
-}
-
 test("reconnects over the Gateway with legacy and compact cursor envelopes", async () => {
   const legacy = await harness.openClient();
   const compact = await harness.openClient({
     caps: [GATEWAY_CLIENT_CAPS.CHAT_HISTORY_COMPACT_DELTA],
   });
   const key = "agent:main:compact-loopback";
-  const scope = await createTranscriptScope(legacy.ws, key);
+  const created = await rpcReq(legacy.ws, "sessions.create", { key, agentId: "main" });
+  expect(created.ok).toBe(true);
+  const stored = await loadGatewaySessionEntryReadOnlyAsync(key, { agentId: "main" });
+  assert(stored.entry?.sessionId);
+  const scope = {
+    agentId: "main",
+    sessionKey: key,
+    sessionId: stored.entry.sessionId,
+    storePath: stored.storePath,
+  };
   await appendTranscriptMessage(scope, {
     eventId: "initial",
     message: { role: "user", content: "Initial" },
@@ -116,39 +109,14 @@ test("reconnects over the Gateway with legacy and compact cursor envelopes", asy
   expect(compactUi.currentSessionId).toBe(scope.sessionId);
 });
 
-test.each([
-  { id: auth.GATEWAY_CLIENT_NAMES.IOS_APP, platform: "ios" },
-  { id: auth.GATEWAY_CLIENT_NAMES.ANDROID_APP, platform: "android" },
-])(
-  "keeps complete initial history in order without an opt-in for $id",
-  async ({ id, platform }) => {
-    const { ws } = await harness.openClient({
-      client: { id, platform, mode: auth.GATEWAY_CLIENT_MODES.UI, version: "1.0.0" },
-    });
-    const key = "agent:main:native-history-" + id;
-    const scope = await createTranscriptScope(ws, key);
-    const rows = historyRows(20, 580);
-    await appendTranscriptMessages(scope, { messages: rows.map((message) => ({ message })) });
-
-    const response = await rpcReq(ws, "sessions.messages.subscribe", {
-      key,
-      initialHistory: { maxBytes: 256 * 1024 },
-    });
-    const history = readSubscriptionHistory(response);
-    expect(history.messages.map(rowContent)).toEqual(rows);
-    expect(history.hasMore).toBe(false);
-    expect(history.boundedTail).toBeUndefined();
-  },
-);
-
 function sampleBlock(index: number, repeat: number) {
   return { type: "text", text: `Row ${index + 1} ${"sample ".repeat(repeat)} end` };
 }
 
-function historyRows(count: number, lastRepeat: number) {
+function historyRows(count: number, lastRepeat: number, repeat = 570) {
   return Array.from({ length: count }, (_, index) => ({
     role: index % 2 === 0 ? "user" : "assistant",
-    content: [sampleBlock(index, index === count - 1 ? lastRepeat : 570)],
+    content: [sampleBlock(index, index === count - 1 ? lastRepeat : repeat)],
   }));
 }
 
@@ -168,13 +136,15 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   });
   const legacy = await harness.openClient(browser);
   const key = "agent:main:browser-history";
-  const scope = await createTranscriptScope(ws, key);
   const read = async (method: string, params: unknown) => {
     const { ok, payload } = await rpcReq(ws, method, params);
     expect(ok).toBe(true);
     assert(payload);
     return payload;
   };
+  const { sessionId } = await read("sessions.create", { key, agentId: "main" });
+  assert(typeof sessionId === "string");
+  const scope = { agentId: "main", sessionKey: key, sessionId };
   await read("chat.metadata", { sessionKey: key });
   const expected = historyRows(20, 1040);
   await appendTranscriptMessages(scope, { messages: expected.map((message) => ({ message })) });
@@ -189,9 +159,20 @@ test("bounds only the opted-in browser subscription and pages back complete rows
       ...(approvals ? { subscriptionId: "foreground", includeApprovals: true } : {}),
       initialHistory: { ...request, ...initialHistory },
     });
-  const baselinePage = readSubscriptionHistory(
-    await subscribe(legacy.ws, { knownState: {} }, true),
-  );
+  for (const [id, platform] of [
+    [auth.GATEWAY_CLIENT_NAMES.IOS_APP, "ios"],
+    [auth.GATEWAY_CLIENT_NAMES.ANDROID_APP, "android"],
+  ] as const) {
+    const native = await harness.openClient({
+      client: { id, platform, mode: auth.GATEWAY_CLIENT_MODES.UI, version: "1.0.0" },
+    });
+    const history = readSubscriptionHistory(await subscribe(native.ws, { limit: undefined }));
+    expect(history.messages.map(rowContent), id).toEqual(expected);
+    expect(history.hasMore).toBe(false);
+    expect(history.boundedTail).toBeUndefined();
+  }
+  const baseline = await subscribe(legacy.ws, { knownState: {} }, true);
+  const baselinePage = readSubscriptionHistory(baseline);
   expect(baselinePage.messages.map(rowContent)).toEqual(expected);
   expect(baselinePage.boundedTail).toBeUndefined();
   const revision = asOptionalRecord(baselinePage.stateRevision)?.commands;
@@ -209,9 +190,8 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   });
   const readTail = async (knownState?: { commands?: string }) => {
     const response = await subscribe(ws, { knownState }, true);
-    expect(response.payload).toMatchObject({
-      approvalReplay: { sessionKey: key, approvals: [], truncated: false },
-    });
+    const approvalReplay = { sessionKey: key, approvals: [], truncated: false };
+    expect(response.payload).toMatchObject({ approvalReplay });
     const page = readSubscriptionHistory(response);
     expect(page.boundedTail).toBe(true);
     const frameBytes = frames.get(response.id);
@@ -235,52 +215,55 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   await readTail(current);
   await readTail({ commands: "stale" });
   const tail = await readTail({});
-  const { deltaCursor: cursor, olderCursor, nextOffset } = tail;
-  assert(typeof cursor === "string");
-  assert(typeof olderCursor === "string" || typeof nextOffset === "number");
-  const olderPage = await read("chat.history", {
-    sessionKey: key,
-    ...(typeof olderCursor === "string" ? { cursor: olderCursor } : { offset: nextOffset }),
-  });
+  const { deltaCursor: cursor, olderCursor } = tail;
+  assert(typeof cursor === "string" && typeof olderCursor === "string");
+  const olderPage = await read("chat.history", { sessionKey: key, cursor: olderCursor });
   assert(Array.isArray(olderPage.messages));
   expect([...olderPage.messages, ...tail.messages].map(rowContent)).toEqual(expected);
   const ui = makeChatHost({ sessionKey: key, requestHandlers: {} });
-  vi.spyOn(ui.sessions, "subscribeMessages").mockResolvedValueOnce({
-    key,
-    agentId: null,
-    initialHistory: { ok: true, payload: tail },
-  });
-  const admission = syncSelectedSessionMessageSubscription(ui, { initialHistory: true });
-  await loadChatHistory(ui, { startup: true, deferBranches: true });
-  expect(await admission).toBe(true);
+  const hydrate = async (payload: typeof tail) => {
+    vi.spyOn(ui.sessions, "subscribeMessages").mockResolvedValueOnce({
+      key,
+      agentId: null,
+      initialHistory: { ok: true, payload },
+    });
+    const options = { initialHistory: true, force: true };
+    const admission = syncSelectedSessionMessageSubscription(ui, options);
+    await loadChatHistory(ui, { startup: true, deferBranches: true });
+    expect(await admission).toBe(true);
+  };
+  await hydrate(tail);
   expect(ui.chatHistoryPagination).toMatchObject({ hasMore: true, boundedTail: true });
   expect(ui.request).not.toHaveBeenCalled();
   ui.request.mockImplementation(read);
   Object.defineProperty(ui.client, "hello", { value: hello });
-  const onResolved = vi.fn<(commands: readonly SlashCommandDef[]) => void>();
+  const onResolved = vi.fn();
   await refreshSlashCommands({ client: ui.client, agentId: "main", sessionKey: key, onResolved });
-  expect(onResolved).toHaveBeenCalledOnce();
+  const labels = buildSlashCommandsFromEntries(catalog).map(({ name, description }) =>
+    expect.objectContaining({ name, description }),
+  );
+  expect(onResolved).toHaveBeenCalledExactlyOnceWith(labels);
   expect(ui.request).toHaveBeenCalledExactlyOnceWith(
     "commands.list",
     expect.objectContaining({ sessionKey: key, agentId: "main", includeArgs: true }),
   );
-  const commandLabels = (commands: readonly SlashCommandDef[]) =>
-    commands.map(({ name, description }) => ({ name, description }));
-  expect(commandLabels(onResolved.mock.calls[0]?.[0] ?? [])).toEqual(
-    commandLabels(buildSlashCommandsFromEntries(catalog)),
-  );
-  const missed = historyRows(2, 890);
+  const missed = historyRows(2, 1100, 40);
   await appendTranscriptMessages(scope, { messages: missed.map((message) => ({ message })) });
   const delta = readSubscriptionHistory(await subscribe(ws, { cursor, knownState: current }));
   expect(delta.kind).toBe("delta");
-  expect(delta.messages.map((entry) => rowContent(asOptionalRecord(entry)?.message))).toEqual(
-    missed,
-  );
+  const entries = delta.messages.map((entry) => asOptionalRecord(entry)?.message);
+  expect(entries.map(rowContent)).toEqual(missed);
+  ui.request.mockClear();
+  delete ui.chatHistoryCursor;
+  const reconnect = readSubscriptionHistory(await subscribe(ws, request));
+  await hydrate(reconnect);
+  expect(ui.chatMessages.map(rowContent)).toEqual([...expected.slice(-1), ...missed]);
+  const gap = { cursor: reconnect.olderCursor, limit: 2, maxBytes: 8192 };
+  expect(ui.request.mock.calls).toMatchObject([["chat.history", gap, expect.anything()]]);
+  expect(ui.chatHistoryPagination).toMatchObject({ olderCursor, boundedTail: true });
   const stale = await subscribe(ws, { cursor: "stale" });
-  expect(stale).toMatchObject({
-    ok: true,
-    payload: { initialHistory: { ok: true, payload: { kind: "reset" } } },
-  });
+  expect(stale.ok).toBe(true);
+  expect(stale.payload?.initialHistory).toMatchObject({ ok: true, payload: { kind: "reset" } });
   for (const role of ["assistant", "user"]) {
     const oversized = {
       role,

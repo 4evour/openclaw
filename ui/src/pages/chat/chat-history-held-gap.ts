@@ -4,6 +4,7 @@ import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/st
 import { findUniqueSnapshotTerminalMatch } from "../../../../packages/gateway-client/src/session-projection-final-identity.js";
 import {
   readSessionMessageIdentity,
+  readSessionMessageSequence,
   sameTranscriptIdentity,
 } from "../../../../packages/gateway-client/src/session-projection-message-identity.js";
 import type { TranscriptDisplayPosition } from "../../../../src/chat/transcript-display-position.ts";
@@ -521,16 +522,16 @@ function reconcileHistoryTail(options: {
   };
 }
 
-function heldHistoryGapCursor(options: {
+function heldHistoryGapSelector(options: {
+  previousLeaf: string | null | undefined;
   result: ChatHistoryResult;
   previousMessages: unknown[];
   previousPagination: ChatHistoryPagination;
   previousSessionId: string | null;
-}): string | null {
+}) {
   const next = resolveChatHistoryPagination(options.result);
   if (
     !next.hasMore ||
-    next.boundedTail ||
     !next.olderCursor ||
     next.nextOffset === undefined ||
     next.totalMessages === undefined ||
@@ -558,6 +559,24 @@ function heldHistoryGapCursor(options: {
   ) {
     return null;
   }
+  if (next.boundedTail) {
+    const end = previous.totalMessages;
+    const start = next.totalMessages - next.nextOffset + 1;
+    const last = options.previousMessages.at(-1);
+    if (
+      !end ||
+      readSessionMessageSequence(last) !== end ||
+      readSessionMessageSequence(options.result.messages?.[0]) !== start ||
+      nativeHistoryMessagePosition(last)?.source !== edge?.position.source
+    ) {
+      return null;
+    }
+    const missing = start - end - 1;
+    const leaf = options.result.sessionInfo?.activeLeafEntryId;
+    const changed = leaf && options.previousLeaf && leaf !== options.previousLeaf;
+    const limit = changed ? missing + 1 : missing;
+    return limit > 0 && limit <= 8 ? { cursor: next.olderCursor, limit } : null;
+  }
   const omittedPrefix = previous.hasMore
     ? previous.totalMessages !== undefined && previous.nextOffset !== undefined
       ? previous.totalMessages - previous.nextOffset
@@ -566,7 +585,7 @@ function heldHistoryGapCursor(options: {
   const gap =
     omittedPrefix === undefined ? undefined : next.totalMessages - next.nextOffset - omittedPrefix;
   return gap !== undefined && gap >= 0 && gap <= CHAT_HISTORY_OLDER_PAGE_LIMIT
-    ? next.olderCursor
+    ? { cursor: next.olderCursor }
     : null;
 }
 
@@ -579,18 +598,19 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   isCurrent: () => boolean,
   signal: AbortSignal,
 ): Promise<Tail> {
-  const cursor = heldHistoryGapCursor({
+  const selector = heldHistoryGapSelector({
+    previousLeaf: state.chatDisplayedLeafEntryId,
     result: tail,
     previousMessages: state.chatMessages,
     previousPagination: state.chatHistoryPagination,
     previousSessionId: state.currentSessionId ?? null,
   });
-  const older = cursor
+  const older = selector
     ? await requestOlderChatHistoryPage(
         client,
         sessionKey,
         requestAgentId,
-        { cursor },
+        selector,
         isCurrent,
         signal,
       ).catch(() => undefined)
@@ -598,12 +618,30 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   if (!older || older.windowReset || historySessionId(older) !== historySessionId(tail)) {
     return tail;
   }
+  if (selector?.limit) {
+    const rows = older.messages ?? [];
+    const source = nativeHistoryMessagePosition(tail.messages?.[0])?.source;
+    const first = (readSessionMessageSequence(tail.messages?.[0]) ?? 0) - selector.limit;
+    if (
+      !older.olderCursor ||
+      rows.length !== selector.limit ||
+      rows.some(
+        (row, i) =>
+          readSessionMessageSequence(row) !== first + i ||
+          nativeHistoryMessagePosition(row)?.source !== source,
+      ) ||
+      (first === state.chatHistoryPagination.totalMessages &&
+        !compactOpeningOverlapsSavedHistory(state, older))
+    ) {
+      return tail;
+    }
+  }
   return {
     ...tail,
     messages: prependUniqueNativeMessages(older.messages ?? [], tail.messages ?? []),
     hasMore: older.hasMore,
     olderCursor: older.olderCursor,
-    nextOffset: older.nextOffset,
+    nextOffset: selector?.limit ? (tail.nextOffset ?? 0) + selector.limit : older.nextOffset,
   };
 }
 

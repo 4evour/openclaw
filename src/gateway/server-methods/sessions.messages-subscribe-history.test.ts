@@ -68,11 +68,8 @@ it.each([
       const runId = "run-writer";
       const text = "live reply ".repeat(1200);
       const storeScope = resolvePhysicalSessionStorePath(target, cfg);
-      const source = await registerActiveRpcSourceForTest(
-        runId,
-        { projectSessionActive: true },
-        { ...target, storeScope },
-      );
+      const active = { projectSessionActive: true };
+      const source = await registerActiveRpcSourceForTest(runId, active, { ...target, storeScope });
       try {
         const context = await createHistoryReadContext({
           getRuntimeConfig: () => cfg,

@@ -306,18 +306,19 @@ export async function requestOlderChatHistoryPage(
   client: GatewayBrowserClient,
   sessionKey: string,
   requestAgentId: string | undefined,
-  selector: OlderHistorySelector,
+  selector: OlderHistorySelector | { cursor: string; limit: number },
   isCurrent: () => boolean,
   signal?: AbortSignal,
   compactFill = false,
 ): Promise<ChatHistoryResult> {
+  const bounded = "limit" in selector;
   const result = attachHistoryActivity(
     await retryChatHistoryRead({
       method: "chat.history",
       controller: new AbortController(),
       signal,
       timeoutMs: compactFill ? COMPACT_FILL_TIMEOUT_MS : undefined,
-      isCurrent,
+      isCurrent: () => isCurrent() && !bounded,
       request: (readSignal) =>
         client.request<ChatHistoryResult>(
           "chat.history",
@@ -332,6 +333,7 @@ export async function requestOlderChatHistoryPage(
               ? CHAT_HISTORY_REQUEST_MAX_BYTES
               : CHAT_HISTORY_OLDER_PAGE_MAX_BYTES,
             ...selector,
+            ...(bounded ? { maxBytes: Math.min(8192, CHAT_HISTORY_REQUEST_MAX_BYTES) } : {}),
           },
           { signal: readSignal },
         ),

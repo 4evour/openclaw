@@ -629,8 +629,8 @@ export async function hydrateChatHistory(
       return undefined;
     }
     if (
-      beforeReset &&
       !isHistoryCursor(response) &&
+      (response.boundedTail ? cursor === undefined : beforeReset) &&
       !requests.windowReset?.isCurrent() &&
       heldSession &&
       fillHeldHistoryGap
