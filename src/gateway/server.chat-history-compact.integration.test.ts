@@ -215,6 +215,8 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const commands = { sessionKey: key, agentId: "main", includeArgs: true };
   expect(ui.request.mock.calls).toMatchObject([["commands.list", commands]]);
   const missed = rows(40, 40, 1100);
+  const progress = missed[1]?.content[0];
+  assert(missed[1] && progress);
   const note = { runId: "active", itemId: "progress" };
   Object.assign(missed[1], { openclawStreamFallback: { ...note, source: "segment" } });
   await save(missed.slice(0, 1));
@@ -223,22 +225,20 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   await hydrate(delta);
   expect(ui.chatHistoryPagination.totalMessages).toBe(20);
   await save(missed.slice(1));
-  ui.request.mockClear();
   delete ui.chatHistoryCursor;
   const { page: next } = await subscribe(request);
   const inFlightRun = { runId: "active", text: "Live reply", events: [] };
-  ui.request.mockImplementationOnce((method, params) => {
+  ui.request.mockClear().mockImplementationOnce((method, params) => {
     expect.soft(ui.chatMessages).toMatchObject(missed.slice(-1));
     expect.soft(ui.chatStream).toBe(inFlightRun.text);
-    ui.chatStreamSegments = [{ ...note, text: missed[1].content[0].text, ts: 1 }];
+    ui.chatStreamSegments = [{ ...note, text: progress.text, ts: 1 }];
     expect.soft(ui.chatHistoryPagination).toMatchObject({ olderCursor: next.olderCursor });
     return read(method, params);
   });
   const running = { status: "running", hasActiveRun: true, activeRunIds: [inFlightRun.runId] };
   const sessionInfo = { ...asOptionalRecord(next.sessionInfo), ...running };
   await hydrate({ ...next, sessionInfo, inFlightRun });
-  const joined = [...expected.slice(-1), ...missed];
-  await vi.waitFor(() => expect(ui.chatMessages).toMatchObject(joined));
+  await vi.waitFor(() => expect(ui.chatMessages).toMatchObject([...expected.slice(-1), ...missed]));
   expect(ui.chatStreamSegments).toEqual([]);
   const gap = { cursor: next.olderCursor, limit: 2, maxBytes: 8192 };
   expect(ui.request.mock.calls).toMatchObject([["chat.history", gap, expect.anything()]]);
