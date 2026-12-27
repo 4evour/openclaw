@@ -1,9 +1,4 @@
-import {
-  GATEWAY_CLIENT_CAPS,
-  GATEWAY_CLIENT_IDS,
-  GATEWAY_CLIENT_MODES,
-  hasGatewayClientCap,
-} from "../../../packages/gateway-protocol/src/client-info.js";
+import * as clients from "../../../packages/gateway-protocol/src/client-info.js";
 import {
   ErrorCodes,
   errorShape,
@@ -127,22 +122,19 @@ export const sessionSubscriptionHandlers: GatewayRequestHandlers = {
       const subscriptionKey = resolveSessionSubscriptionKey(canonicalKey, requestedAgentId);
       const sessionOnly =
         readGatewayRequestMutationAuthority(options).sessionScope === "operator.sessions.read";
-      const recentHistoryIntent =
-        params.initialHistory &&
-        client?.connect.client.id === GATEWAY_CLIENT_IDS.CONTROL_UI &&
-        client.connect.client.mode === GATEWAY_CLIENT_MODES.WEBCHAT &&
+      const tailCap = clients.GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL;
+      const recentHistory = params.initialHistory &&
         params.initialHistory.cursor === undefined &&
-        hasGatewayClientCap(client.connect.caps, GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL)
-          ? {
-              recentTail: true as const,
-              ...(!sessionOnly &&
-              !context.unavailableGatewayMethods?.has("commands.list") &&
-              context.getGatewayMethodRegistry?.().getDescriptor("commands.list")?.scope ===
-                "operator.read"
-                ? { commandsOnDemand: true as const }
-                : {}),
-            }
-          : undefined;
+        client?.connect.client.id === clients.GATEWAY_CLIENT_IDS.CONTROL_UI &&
+        client.connect.client.mode === clients.GATEWAY_CLIENT_MODES.WEBCHAT &&
+        clients.hasGatewayClientCap(client.connect.caps, tailCap) && {
+          recentTail: true,
+          commandsOnDemand:
+            !sessionOnly &&
+            !context.unavailableGatewayMethods?.has("commands.list") &&
+            context.getGatewayMethodRegistry?.().getDescriptor("commands.list")?.scope ===
+              "operator.read",
+        };
       let read: Awaited<ReturnType<typeof retainSessionScopedRead>>;
       let prepared: PreparedSessionApprovalReplay | undefined;
       try {
@@ -192,7 +184,7 @@ export const sessionSubscriptionHandlers: GatewayRequestHandlers = {
             const historyParams = {
               ...params.initialHistory,
               sessionKey: canonicalKey,
-              ...recentHistoryIntent,
+              ...recentHistory,
               agentId: requestedAgentId,
             };
             try {

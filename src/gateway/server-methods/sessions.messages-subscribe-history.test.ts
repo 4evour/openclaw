@@ -46,8 +46,8 @@ it.each([
   { scope: "operator.read", catalog: "unavailable", onDemand: false },
 ])(
   "uses the admitted $scope scope for on-demand subscription commands ($catalog)",
-  async ({ scope, catalog, onDemand }) => {
-    await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+  ({ scope, catalog, onDemand }) =>
+    withOpenClawTestState({ scenario: "minimal" }, async (state) => {
       const { cfg, client, subscribers } = await prepareSubscriptionFixture(state, "tail", scope);
       cfg.agents = { ownership: "explicit", entries: { main: {}, writer: {} } };
       await state.writeConfig(cfg);
@@ -73,8 +73,7 @@ it.each([
         const context = await createHistoryReadContext({
           getRuntimeConfig: () => cfg,
           getGatewayMethodRegistry: catalog === "missing" ? undefined : () => methodRegistry,
-          unavailableGatewayMethods:
-            catalog === "unavailable" ? new Set(["commands.list"]) : undefined,
+          unavailableGatewayMethods: new Set(catalog === "unavailable" ? ["commands.list"] : []),
           subscribeSessionMessageEvents: subscribers.subscribe,
           listSessionPendingApprovals: async () => ({ replay, isCurrent: () => true, release }),
           readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
@@ -85,20 +84,15 @@ it.each([
         const respond = vi.fn<RespondFn>();
         const initialHistory = { limit: 10, maxBytes: 256 * 1024 };
         const params = { key: sessionKey, includeApprovals: true, initialHistory };
-        await handleGatewayRequest({
-          req: { type: "req", id: "subscription", method: "sessions.messages.subscribe", params },
-          client,
-          context,
-          methodRegistry,
-          respond,
-          isWebchatConnect: () => true,
-        });
-        const response = historyPayload(respond);
-        const history = asOptionalRecord(response.initialHistory);
-        expect(history?.ok, JSON.stringify(history?.error)).toBe(true);
-        expect(response.approvalReplay).toEqual(replay);
-        expect(history?.payload).toMatchObject({ inFlightRun: { runId, text } });
-        const metadata = asOptionalRecord(asOptionalRecord(history?.payload)?.metadata);
+        const method = "sessions.messages.subscribe";
+        const req = { type: "req" as const, id: "tail", method, params };
+        const dispatch = { client, context, methodRegistry, respond };
+        await handleGatewayRequest({ ...dispatch, req, isWebchatConnect: () => true });
+        const { initialHistory: result, approvalReplay } = historyPayload(respond);
+        expect(approvalReplay).toEqual(replay);
+        expect(result).toMatchObject({ ok: true, payload: { inFlightRun: { runId, text } } });
+        const payload = asOptionalRecord(asOptionalRecord(result)?.payload);
+        const metadata = asOptionalRecord(payload?.metadata);
         expect(metadata?.commands).toEqual(onDemand ? undefined : commands);
         expect(release).toHaveBeenCalledOnce();
       } finally {
@@ -106,8 +100,7 @@ it.each([
         subscribers.unsubscribeAll(client.connId);
         await disposeSessionReadContexts();
       }
-    });
-  },
+    }),
 );
 
 it.each(["ready", "busy", "failed"] as const)(

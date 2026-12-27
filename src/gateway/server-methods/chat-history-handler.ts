@@ -95,7 +95,7 @@ export async function handleChatHistoryRequest({
   acceptsDeflatedSegments,
   req,
 }: Omit<GatewayRequestHandlerOptions, "params"> & {
-  params: ChatHistoryParams & { recentTail?: true; commandsOnDemand?: true };
+  params: ChatHistoryParams & { recentTail?: boolean; commandsOnDemand?: boolean };
   method: ChatHistoryMethod;
   retainedTranscript?: {
     sessionId: string;

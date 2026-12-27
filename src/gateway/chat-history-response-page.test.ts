@@ -11,17 +11,16 @@ import {
 import { readChatHistoryMessageSeq } from "./session-history-tail.js";
 
 it("keeps no-flag native history rows complete and chronological", () => {
-  const rows = ["one", "two", "three"].map((id, index) => ({
-    role: index % 2 ? "assistant" : "user",
-    content: [{ type: "text", text: id.repeat(4000) }],
-    __openclaw: { id, seq: index + 1 },
-  }));
+  const rows = ["one", "two", "three"].map((id, index) => {
+    const role = index % 2 ? "assistant" : "user";
+    const content = [{ type: "text", text: id.repeat(4000) }];
+    return { role, content, __openclaw: { id, seq: index + 1 } };
+  });
   const pagination = { offset: 0, totalMessages: 3, rawPageMessages: 3 };
   const opts = { entry: undefined, maxHistoryBytes: 256 * 1024, messageId: undefined };
   const input = { messages: structuredClone(rows), pagination };
-  const page = prepareChatHistoryResponsePage(input, opts);
-  expect(page.messages).toEqual(rows);
-  expect(page.hasMore).toBe(false);
+  const { messages, hasMore } = prepareChatHistoryResponsePage(input, opts);
+  expect({ messages, hasMore }).toEqual({ messages: rows, hasMore: false });
 });
 
 it("defers only native display pages and keeps their pagination until final encoding", () => {

@@ -217,15 +217,18 @@ describe("chat transcript full-message recovery", () => {
     const fact = { read: () => ({ scope: "prompt", facts: undefined }), write: vi.fn() };
     pane.props.displayFacts = { forRow: (id) => (id === "prompt" ? fact : undefined) };
     const user = { role: "user", content: "Preview" };
+    const oversized = { truncated: true, reason: "oversized" };
     pane.props.messages = [
-      { ...user, __openclaw: { id: "prompt", truncated: true, reason: "oversized" } },
+      { ...user, __openclaw: { id: "prompt", ...oversized, boundedTail: true } },
       previewMessage,
+      { ...user, __openclaw: { id: "ordinary", ...oversized } },
       { ...user, __openclaw: { id: "legacy", truncated: true } },
     ];
     await shows(pane, "Recovered reply");
     const row = (id: string) => pane.querySelector(`[data-entry-id="${id}"]`)?.textContent;
     await vi.waitFor(() => expect(row("prompt")).toContain(message.content));
     expect(row("legacy")).toContain(user.content);
+    expect(row("ordinary")).toContain("This message is too large to display here.");
     expect(fact.write).toHaveBeenCalledWith({ recoveredMessage: { source: "Preview", message } });
     expect(load).toHaveBeenCalledTimes(2);
   });
