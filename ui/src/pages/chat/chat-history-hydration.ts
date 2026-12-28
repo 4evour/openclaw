@@ -20,7 +20,7 @@ import { formatMissingOperatorReadScopeMessage } from "../../lib/permission-erro
 import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
 import { isCompletedAssistantReply, hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
 import type { prepareHistoryStream as prepareLiveHistoryStream } from "./chat-history-live-stream.ts";
-import { pendingTailEntry } from "./chat-history-pagination.ts";
+import { boundedHistoryRow, pendingTailEntry } from "./chat-history-pagination.ts";
 import {
   type ChatHistoryRecovery,
   captureChatHistoryRun,
@@ -38,7 +38,6 @@ import {
   type ObservedChatHistoryResponse,
   type ObservedChatHistoryResult,
   isHistoryCursor,
-  boundedHistoryRow,
   resolveChatHistoryPagination,
   historySessionId,
   commitCurrentChatHistorySnapshot,
@@ -807,9 +806,8 @@ export async function hydrateChatHistory(
       pruneReplacedHistoryTools?.(state);
     }
     const restoreEntries = async () => {
-      const rows = state.chatMessages.filter(pendingTailEntry);
-      if (isCurrent() && rows.length) {
-        return (await loadHeldHistoryGap()).recoverTailEntries(state, isCurrent, read.signal, rows);
+      if (state.chatMessages.some(pendingTailEntry)) {
+        return (await loadHeldHistoryGap()).recoverTailEntries(state, isCurrent, read.signal);
       }
     };
     if (isHistoryCursor(response)) {
@@ -858,9 +856,8 @@ export async function hydrateChatHistory(
     requests.compactOpeningMs = requests.compactOpeningSessionKey ? openingMs : undefined;
     const messages = Array.isArray(res.messages) ? res.messages : [];
     const nextPagination = resolveChatHistoryPagination(res);
-    const visibleMessages = visibleChatHistoryMessages(
-      res.boundedTail === true ? messages.map(boundedHistoryRow) : messages,
-    );
+    const rows = res.boundedTail === true ? messages.map(boundedHistoryRow) : messages;
+    const visibleMessages = visibleChatHistoryMessages(rows);
     const previousTerminalMessages = reconcileAuthoritativeTerminalHistory({
       host: state,
       previousMessages,
@@ -951,10 +948,9 @@ export async function hydrateChatHistory(
 
     applyRun(historyProjection.runs, resetStream, observedRunActivity);
     switchTiming?.finish("ok");
-    if (!beforeReset && res.boundedTail) {
-      const visible = restoreEntries().catch(() => undefined);
-      const gap = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
-      continuation = Promise.all([visible, gap]).then(() => undefined);
+    if (res.boundedTail && (!beforeReset || res.windowReset === true)) {
+      const gap = !beforeReset && held?.tail?.catchUp?.(state, isCurrent, read.signal);
+      continuation = Promise.allSettled([restoreEntries(), gap]).then(() => undefined);
     }
 
     return res;

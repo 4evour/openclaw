@@ -8,6 +8,7 @@ import {
   sameTranscriptIdentity,
 } from "../../../../packages/gateway-client/src/session-projection-message-identity.js";
 import type { TranscriptDisplayPosition } from "../../../../src/chat/transcript-display-position.ts";
+import { t } from "../../i18n/index.ts";
 import {
   nativeHistoryMessageIdentity,
   nativeHistoryMessageSourceIdentity,
@@ -23,13 +24,14 @@ import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
 import { isCompletedAssistantReply } from "./chat-assistant-reply.ts";
 import { retainPersistedStreamPrefix } from "./chat-history-live-stream.ts";
 import {
+  boundedHistoryRow,
   chatHistoryTrimOrder,
   nativeHistoryMessagePosition,
   pendingTailEntry,
   tailEntryRetries,
   type ChatHistoryPagination,
 } from "./chat-history-pagination.ts";
-import { CHAT_HISTORY_REQUEST_MAX_BYTES } from "./chat-history-request-params.ts";
+import { CHAT_HISTORY_REQUEST_MAX_BYTES as entryBudget } from "./chat-history-request-params.ts";
 import {
   CHAT_HISTORY_OLDER_PAGE_LIMIT,
   captureOlderHistoryWindow,
@@ -39,7 +41,6 @@ import {
 import { isRetryableChatReadError } from "./chat-history-retry.ts";
 import {
   type ChatHistoryResult,
-  boundedHistoryRow,
   commitCurrentChatHistorySnapshot,
   historySessionId,
   resolveChatHistoryPagination,
@@ -177,13 +178,26 @@ export function prepareHeldHistory(
     !chatHistoryRequests(state).windowReset?.isCurrent() &&
     res.windowReset !== true &&
     (!previousSessionId || !nextSessionId || previousSessionId === nextSessionId);
+  const preloaded =
+    res.boundedTail &&
+    !beforeReset &&
+    !chatHistoryRequests(state).acceptedHistory &&
+    state.chatDisplayedLeafEntryId &&
+    state.chatDisplayedLeafEntryId === res.sessionInfo?.activeLeafEntryId;
+  const preferComplete = (row: unknown) => {
+    const entry = pendingTailEntry(row) && savedEntry(row);
+    const saved = entry && previousMessages.filter((part) => savedEntry(part)?.key === entry.key);
+    return saved && saved.length && saved.every((part) => boundedHistoryRow(part) === part)
+      ? saved
+      : [row];
+  };
   const tail =
     retainsTranscriptIdentity && heldSession
       ? reconcileHistoryTail({
           sameLeaf:
             state.chatDisplayedLeafEntryId === undefined ||
             state.chatDisplayedLeafEntryId === nextDisplayedLeafEntryId,
-          nextMessages: visibleMessages,
+          nextMessages: preloaded ? visibleMessages.flatMap(preferComplete) : visibleMessages,
           nextPagination,
           nextSessionId,
           previousMessages,
@@ -465,23 +479,30 @@ export function compactOpeningOverlapsSavedHistory(state: ChatState, result: Cha
 type HeldTail = { messages: unknown[]; pagination: ChatHistoryPagination; retainedBoundary?: true };
 type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) => Promise<void>;
 
+function savedEntry(row: unknown) {
+  const messageId = persistedMessageEntryId(row);
+  const at = nativeHistoryMessagePosition(row);
+  const seq = readSessionMessageSequence(row);
+  if (!messageId || !at || !seq) {
+    return undefined;
+  }
+  const key = JSON.stringify([messageId, seq, at.source, at.rawSeq, asNullableRecord(row)?.role]);
+  return { messageId, seq, key };
+}
+
 export async function recoverTailEntries(
   state: ChatState,
   current: () => boolean,
   signal: AbortSignal | undefined,
-  rows: unknown[],
+  rows = state.chatMessages.filter(pendingTailEntry),
 ) {
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
-  const ownsLeaf = () => current() && state.chatDisplayedLeafEntryId === leaf;
   for (const row of rows) {
-    const held = ownsLeaf() && state.chatMessages.includes(row);
-    const messageId = persistedMessageEntryId(row);
-    const position = nativeHistoryMessagePosition(row);
-    const seq = readSessionMessageSequence(row);
-    if (!held || !sessionId || !messageId || !position || !seq) {
+    const entry = state.chatMessages.includes(row) && savedEntry(row);
+    if (!entry || !sessionId || !current() || state.chatDisplayedLeafEntryId !== leaf) {
       continue;
     }
-    const query = { sessionId, messageId, limit: 1, maxBytes: CHAT_HISTORY_REQUEST_MAX_BYTES };
+    const query = { sessionId, messageId: entry.messageId, limit: 1, maxBytes: entryBudget };
     const { client, sessionKey: key, agentId, ownsChat } = captureOlderHistoryWindow(state, query);
     if (!client) {
       return;
@@ -503,45 +524,32 @@ export async function recoverTailEntries(
         return;
       }
       const failed = { ...asNullableRecord(row) };
-      tailEntryRetries.set(failed, {
-        retrySequence: seq,
-        onRetryFullMessage: () => {
-          const pending = { ...failed };
-          if (replace(failed, [pending])) {
-            void recoverTailEntries(state, ownsChat, undefined, [pending]).catch(() => undefined);
-          }
-        },
-      });
+      const retryLabel = () => `${t("common.retry")} #${entry.seq}`;
+      const onRetryFullMessage = () => {
+        const pending = { ...failed };
+        if (replace(failed, [pending])) {
+          void recoverTailEntries(state, ownsChat, undefined, [pending]).catch(() => undefined);
+        }
+      };
+      tailEntryRetries.set(failed, { expanded: false, retryLabel, onRetryFullMessage });
       if (!current() || !replace(row, [failed])) {
         return;
       }
       continue;
     }
     const nextLeaf = page.sessionInfo?.activeLeafEntryId;
-    const matches = (part: unknown) => {
-      const at = nativeHistoryMessagePosition(part);
-      return (
-        persistedMessageEntryId(part) === messageId &&
-        readSessionMessageSequence(part) === seq &&
-        at?.source === position.source &&
-        at.rawSeq === position.rawSeq &&
-        asNullableRecord(part)?.role === asNullableRecord(row)?.role
-      );
-    };
     if (
       !current() ||
       (nextLeaf !== undefined && leaf !== undefined && nextLeaf !== leaf) ||
       !page.messages?.length ||
       page.windowReset ||
       historySessionId(page) !== sessionId ||
-      !page.messages.every(matches) ||
+      !page.messages.every((part) => savedEntry(part)?.key === entry.key) ||
       !replace(row, page.messages)
     ) {
       return;
     }
-    for (const part of page.messages) {
-      prunePersistedAssistantStreamSegments(state, part);
-    }
+    page.messages.forEach((part) => prunePersistedAssistantStreamSegments(state, part));
     commitCurrentChatHistorySnapshot(state);
   }
 }

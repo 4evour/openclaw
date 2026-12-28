@@ -291,6 +291,8 @@ export abstract class ChatPaneHistory extends ChatPaneSnapshotHydration {
       return;
     }
     this.transcriptScrollTop ??= root.scrollTop;
+    const page = state.chatHistoryPagination;
+    const bounded = page.hasMore && page.boundedTail;
     if (readerIntent) {
       if (root.scrollTop > CHAT_HISTORY_PREFETCH_EDGE_PX) {
         if (upwardInput && !this.#activeOlder && !parseCatalogSessionKey(state.sessionKey)) {
@@ -308,14 +310,14 @@ export abstract class ChatPaneHistory extends ChatPaneSnapshotHydration {
         return;
       }
       this.#historyViewportFillAttempted = true;
-      if (state.chatHistoryPagination.hasMore && state.chatHistoryPagination.boundedTail) {
+      if (bounded && transcript.hasMessageRows) {
         return false;
       }
     }
     this.historyReaderIntent = false;
     if (readerIntent) {
       this.showEarlier();
-    } else if (compact) {
+    } else if (compact || bounded) {
       void this.loadOlderMessages(false, true, background);
     } else {
       void this.loadOlderMessages(false);

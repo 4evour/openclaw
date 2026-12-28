@@ -1,13 +1,19 @@
 import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
 import { readTranscriptDisplayPosition } from "../../../../src/chat/transcript-display-position.ts";
+import type { AssistantMessageDisclosure } from "./components/chat-message-text-preparation.ts";
 
-export const tailEntryRetries = new WeakMap<
-  object,
-  { retrySequence: number; onRetryFullMessage: () => void }
->();
+export const tailEntryRetries = new WeakMap<object, AssistantMessageDisclosure>();
 
-export function pendingTailEntry(message: unknown) {
+export function pendingTailEntry(message: unknown): message is object {
   return asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.boundedTail === true;
+}
+
+export function boundedHistoryRow(message: unknown) {
+  const m = asNullableRecord(message);
+  const meta = asNullableRecord((m?.role === "user" || m?.role === "assistant") && m["__openclaw"]);
+  return meta?.truncated === true && meta.reason === "oversized"
+    ? { ...m, __openclaw: { ...meta, boundedTail: true } }
+    : message;
 }
 
 export function nativeHistoryMessagePosition(message: unknown) {

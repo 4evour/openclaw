@@ -124,14 +124,6 @@ export function attachHistoryActivity<Result extends ChatHistoryResponse>(result
   };
 }
 
-export function boundedHistoryRow(message: unknown) {
-  const m = asOptionalRecord(message);
-  const meta = asOptionalRecord((m?.role === "user" || m?.role === "assistant") && m["__openclaw"]);
-  return meta?.truncated === true && meta.reason === "oversized"
-    ? { ...m, __openclaw: { ...meta, boundedTail: true } }
-    : message;
-}
-
 export function resolveChatHistoryPagination(
   result: ChatHistoryResult | undefined,
   totalMessages?: number,

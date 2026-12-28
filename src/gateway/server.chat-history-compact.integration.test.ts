@@ -11,7 +11,7 @@ import { refreshSlashCommands } from "../../ui/src/lib/chat/slash-command-catalo
 import { syncSelectedSessionMessageSubscription } from "../../ui/src/pages/chat/chat-history-subscription.ts";
 import { loadChatHistory } from "../../ui/src/pages/chat/chat-history.ts";
 import { makeChatHost } from "../../ui/src/pages/chat/chat-host.test-support.ts";
-import { signedText } from "../../ui/src/pages/chat/chat-thread-fixtures.test-support.ts";
+import { signedText, text } from "../../ui/src/pages/chat/chat-thread-fixtures.test-support.ts";
 import {
   applyChatCacheSnapshot,
   cacheChatSessionSnapshot,
@@ -111,8 +111,7 @@ test("reconnects over the Gateway with legacy and compact cursor envelopes", asy
 });
 
 test("bounds only the opted-in browser subscription and pages back complete rows", async () => {
-  const prose = (size: number) => "sample ".repeat(size);
-  const block = (n: number, i: number) => ({ type: "text", text: `Row ${i + 1} ${prose(n)}end` });
+  const block = (n: number, i: number) => text(`Row ${i + 1} ${"sample ".repeat(n)}end`);
   const rows = (...sizes: number[]) =>
     sizes.map((n, i) => ({ role: i % 2 ? "assistant" : "user", content: [block(n, i)] }));
   const web = { client: auth.CONTROL_UI_CLIENT, browserOrigin: auth.originForPort(harness.port) };
@@ -280,6 +279,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     }
     const { page: clipped } = await subscribe(request);
     assert(typeof clipped.deltaCursor === "string");
+    await hydrate({ ...clipped, windowReset: true }).then(() => vi.waitFor(restored));
     ui.request.mockRejectedValueOnce(new GatewayRequestError(error));
     await hydrate(clipped);
     await vi.waitFor(restored);

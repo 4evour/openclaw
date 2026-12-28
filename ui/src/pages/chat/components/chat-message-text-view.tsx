@@ -93,10 +93,6 @@ export function MessageMarkdown(props: MessageMarkdownProps) {
         : loadStreamingMarkdown.peek(),
     { loadingValue: undefined },
   );
-  const retryLabel = () => {
-    const seq = props.options.assistantMessageDisclosure?.retrySequence;
-    return seq ? `${t("common.retry")} #${seq}` : undefined;
-  };
   const presentation = createMemo(() =>
     prepareMessageMarkdown(
       props.markdown,
@@ -137,7 +133,7 @@ export function MessageMarkdown(props: MessageMarkdownProps) {
           <button
             type="button"
             class="chat-message-load-error__retry"
-            aria-label={retryLabel()}
+            aria-label={props.options.assistantMessageDisclosure?.retryLabel?.()}
             onClick={() => props.options.assistantMessageDisclosure?.onRetryFullMessage?.()}
           >
             {t("common.retry")}

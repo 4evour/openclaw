@@ -9,7 +9,7 @@ import { normalizeRoleForGrouping } from "../../../lib/chat/message-normalizer.t
 import { participantPalette } from "../../../lib/reactive/participant-palette.ts";
 import { createMediaQuerySource } from "../../../lib/reactive/platform.ts";
 import { ChatAvatar, ForwardedAvatar } from "../chat-avatar.ts";
-import { tailEntryRetries } from "../chat-history-pagination.ts";
+import { pendingTailEntry, tailEntryRetries } from "../chat-history-pagination.ts";
 import { readHandoffDisplay } from "../chat-sessions-yield.ts";
 import { listResumedHandoffSessions } from "../chat-subagent-wait.ts";
 import { persistedMessageEntryId } from "../chat-thread-items.ts";
@@ -125,10 +125,8 @@ function PreparedMessage(props: {
     const { actions: actionDetails, pendingDelivery } = prepared();
     let assistantMessageDisclosure: AssistantMessageDisclosure | undefined;
     const fullMessage = actionDetails?.fullMessage;
-    const row = props.item.message;
-    const retry = row && typeof row === "object" ? tailEntryRetries.get(row) : undefined;
-    if (retry) {
-      assistantMessageDisclosure = { expanded: false, ...retry };
+    if (pendingTailEntry(props.item.message)) {
+      assistantMessageDisclosure = tailEntryRetries.get(props.item.message);
     } else if (fullMessage) {
       const { messageId, state: expansion } = fullMessage;
       const retriesExhausted =
