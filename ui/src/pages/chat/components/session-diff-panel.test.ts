@@ -50,7 +50,10 @@ describe("SessionDiffPanel", () => {
     async (path) => {
       setNativeGatewayTestState(null);
       stubResizeObserver();
+      const key = "openclaw.control.sessionDiff.v1";
+      localStorage.setItem(key, JSON.stringify({ mode: "split" }));
       const { panel, update } = mountPanel();
+      localStorage.removeItem(key);
       const toggles = () => [
         ...panel.querySelectorAll<HTMLButtonElement>(".session-diff__file-toggle"),
       ];
@@ -82,6 +85,15 @@ describe("SessionDiffPanel", () => {
 
       panel.querySelector<HTMLButtonElement>('button[aria-label="Expand all"]')!.click();
       await waitForSolid(() => expect(expanded()).toEqual(["true", "true"]));
+      for (const index of [0, 1]) {
+        const sibling = panel.querySelectorAll(".session-diff__file")[1 - index]!;
+        const row = sibling.querySelector(".session-diff-split__row--pair");
+        for (const state of ["false", "true"]) {
+          toggles()[index]!.click();
+          await waitForSolid(() => expect(expanded()[index]).toBe(state));
+          expect(row?.isConnected).toBe(true);
+        }
+      }
       panel.querySelector<HTMLButtonElement>('button[aria-label="Collapse all"]')!.click();
       await waitForSolid(() => expect(expanded()).toEqual(["false", "false"]));
       update({ mobile: true });

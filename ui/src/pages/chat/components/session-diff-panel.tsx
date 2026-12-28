@@ -23,6 +23,7 @@ import {
 import {
   createDiffPairingBudget,
   pairSessionDiffLines,
+  type SessionSplitDiffRow,
 } from "../../../lib/chat/session-diff-split.ts";
 import { parseSessionDiffPatch } from "../../../lib/chat/session-diff.ts";
 import type { DiffLine } from "../../../lib/chat/tool-call-diff.ts";
@@ -53,6 +54,18 @@ registerEnglishCatalog(registerChatSessionOptionalEnglish);
 
 const shellArgument = (value: string) =>
   /^[A-Za-z0-9_./:@+-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+
+function samePairing(before: SessionSplitDiffRow[], after: SessionSplitDiffRow[]) {
+  return (
+    before.length === after.length &&
+    before.every((row, index) => {
+      const next = after[index]!;
+      return row.kind === "span"
+        ? next.kind === "span" && row.line === next.line
+        : next.kind === "pair" && row.left === next.left && row.right === next.right;
+    })
+  );
+}
 
 export function SessionDiffPanel(props: SessionDiffProps) {
   const desktop = () => props.mobile === false;
@@ -179,14 +192,32 @@ export function SessionDiffPanel(props: SessionDiffProps) {
   });
   const renderMobileSync = () => <SessionDiffSyncMobile data={syncData()} />;
   const [gapRevision, setGapRevision] = createSignal(0);
+  const pairings = new WeakMap<
+    DiffLine[],
+    { available: number; remaining: number; rows: SessionSplitDiffRow[] }
+  >();
   const pairedRows = createMemo(() => {
     gapRevision();
     const budget = createDiffPairingBudget();
-    return new Map(
-      (value()?.views ?? [])
-        .filter((view) => !isCollapsed(view.file.path))
-        .map((view) => [view, pairSessionDiffLines(view.source.parsed?.lines ?? [], budget)]),
-    );
+    const result = new Map<FileView, SessionSplitDiffRow[]>();
+    for (const view of value()?.views ?? []) {
+      const lines = view.source.parsed?.lines;
+      if (!lines || isCollapsed(view.file.path)) {
+        continue;
+      }
+      const available = budget.remaining;
+      let pairing = pairings.get(lines);
+      if (pairing?.available === available) {
+        budget.remaining = pairing.remaining;
+      } else {
+        const next = pairSessionDiffLines(lines, budget);
+        const rows = pairing && samePairing(pairing.rows, next) ? pairing.rows : next;
+        pairing = { available, remaining: budget.remaining, rows };
+        pairings.set(lines, pairing);
+      }
+      result.set(view, pairing.rows);
+    }
+    return result;
   });
   const codePresentations = new Map<string, DiffPresentation>();
   const fileTextCache = new WeakMap<FileSource, Promise<string[] | null>>();
