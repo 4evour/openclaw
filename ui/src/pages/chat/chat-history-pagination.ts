@@ -1,6 +1,11 @@
 import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
 import { readTranscriptDisplayPosition } from "../../../../src/chat/transcript-display-position.ts";
 
+export const tailEntryRetries = new WeakMap<
+  object,
+  { retrySequence: number; onRetryFullMessage: () => void }
+>();
+
 export function pendingTailEntry(message: unknown) {
   return asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.boundedTail === true;
 }

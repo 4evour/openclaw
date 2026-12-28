@@ -211,7 +211,8 @@ export async function handleChatHistoryRequest({
     const max = limit ?? 200;
     const maxHistoryBytes = Math.min(maxBytes ?? Infinity, getMaxChatHistoryMessagesBytes());
     const maxResponseBytes = Math.min(maxBytes ?? 512 * 1024, maxHistoryBytes);
-    const pageBytes = params.recentTail ? Math.min(maxResponseBytes, 8192) : maxResponseBytes;
+    const boundedTail = params.recentTail && !resolveClaudeCliHistoryBinding(historyEntry);
+    const pageBytes = boundedTail ? Math.min(maxResponseBytes, 8192) : maxResponseBytes;
     const effectiveMaxChars = resolveEffectiveChatHistoryMaxChars(maxChars);
     const projectMentions = createChannelMentionProjector(context, client, canonicalKey);
     const encodeResponse = acceptsSerializedJson === true && method === req.method;
@@ -629,7 +630,7 @@ export async function handleChatHistoryRequest({
         sessionId,
         messages,
         ...responseFields,
-        ...(params.recentTail ? { boundedTail: true } : {}),
+        ...(boundedTail ? { boundedTail: true } : {}),
         pendingInputs,
         ...(inputReceipts ? { inputReceipts, inputConsumptions } : {}),
         ...(supportsDelta && historyPage.deltaCursor
