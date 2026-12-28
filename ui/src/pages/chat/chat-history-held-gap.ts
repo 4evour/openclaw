@@ -465,8 +465,8 @@ type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) =
 export async function recoverTailEntries(
   state: ChatState,
   current: () => boolean,
-  signal: AbortSignal,
-  rows = state.chatMessages.filter(pendingTailEntry),
+  signal: AbortSignal | undefined,
+  rows: unknown[],
 ) {
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
   const ownsLeaf = () => current() && state.chatDisplayedLeafEntryId === leaf;
@@ -484,7 +484,8 @@ export async function recoverTailEntries(
       return;
     }
     const replace = (source: unknown, parts: unknown[]) => {
-      const index = ownsLeaf() && ownsChat() ? state.chatMessages.indexOf(source) : -1;
+      const live = ownsChat() && state.chatDisplayedLeafEntryId === leaf;
+      const index = live ? state.chatMessages.indexOf(source) : -1;
       if (index < 0) {
         return false;
       }
@@ -511,11 +512,11 @@ export async function recoverTailEntries(
         onRetryFullMessage: () => {
           const pending = { ...failed };
           if (replace(failed, [pending])) {
-            void recoverTailEntries(state, current, signal, [pending]).catch(() => undefined);
+            void recoverTailEntries(state, ownsChat, undefined, [pending]).catch(() => undefined);
           }
         },
       });
-      if (!replace(row, [failed])) {
+      if (!current() || !replace(row, [failed])) {
         return;
       }
       continue;
@@ -532,6 +533,7 @@ export async function recoverTailEntries(
       );
     };
     if (
+      !current() ||
       (nextLeaf !== undefined && leaf !== undefined && nextLeaf !== leaf) ||
       !page.messages?.length ||
       page.windowReset ||
@@ -660,6 +662,7 @@ function reconcileHistoryTail(options: {
         }
         state.chatHistoryPagination = joined.pagination;
         commitCurrentChatHistorySnapshot(state);
+        await recoverTailEntries(state, current, signal, rows.filter(pendingTailEntry));
       },
     };
   }

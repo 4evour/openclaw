@@ -806,10 +806,10 @@ export async function hydrateChatHistory(
     if (previousSessionId && nextSessionId && previousSessionId !== nextSessionId) {
       pruneReplacedHistoryTools?.(state);
     }
-    const restoreEntries = async (gap?: Promise<void>) => {
-      await gap;
-      if (isCurrent() && state.chatMessages.some(pendingTailEntry)) {
-        return (await loadHeldHistoryGap()).recoverTailEntries(state, isCurrent, read.signal);
+    const restoreEntries = async () => {
+      const rows = state.chatMessages.filter(pendingTailEntry);
+      if (isCurrent() && rows.length) {
+        return (await loadHeldHistoryGap()).recoverTailEntries(state, isCurrent, read.signal, rows);
       }
     };
     if (isHistoryCursor(response)) {
@@ -952,8 +952,9 @@ export async function hydrateChatHistory(
     applyRun(historyProjection.runs, resetStream, observedRunActivity);
     switchTiming?.finish("ok");
     if (!beforeReset && cursor === undefined && res.boundedTail) {
+      const visible = restoreEntries().catch(() => undefined);
       const gap = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
-      continuation = restoreEntries(gap).catch(() => undefined);
+      continuation = Promise.all([visible, gap]).then(() => undefined);
     }
 
     return res;
