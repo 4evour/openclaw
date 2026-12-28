@@ -125,10 +125,10 @@ export function attachHistoryActivity<Result extends ChatHistoryResponse>(result
 }
 
 export function boundedHistoryRow(message: unknown) {
-  const row = asOptionalRecord(message);
-  const meta = row?.role === "user" ? asOptionalRecord(row["__openclaw"]) : undefined;
+  const m = asOptionalRecord(message);
+  const meta = asOptionalRecord((m?.role === "user" || m?.role === "assistant") && m["__openclaw"]);
   return meta?.truncated === true && meta.reason === "oversized"
-    ? { ...row, __openclaw: { ...meta, boundedTail: true } }
+    ? { ...m, __openclaw: { ...meta, boundedTail: true } }
     : message;
 }
 
