@@ -151,8 +151,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     return { page, bytes: frames.get(id) ?? Infinity, replay: payload.approvalReplay };
   };
   const { IOS_APP, ANDROID_APP } = auth.GATEWAY_CLIENT_NAMES;
-  for (const id of [IOS_APP, ANDROID_APP]) {
-    const platform = id === IOS_APP ? "ios" : "android";
+  for (const [platform, id] of Object.entries({ ios: IOS_APP, android: ANDROID_APP })) {
     const client = { id, platform, mode: auth.GATEWAY_CLIENT_MODES.UI, version: "1.0.0" };
     const native = await harness.openClient({ client });
     const { page } = await subscribe({ limit: undefined }, native.ws);
@@ -245,19 +244,20 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   expect(ui.chatHistoryPagination).toMatchObject({ olderCursor, boundedTail: true });
   const { page: reset } = await subscribe({ cursor: "stale" });
   expect(reset.kind).toBe("reset");
-  const content = [650, 650, 650].map(block);
-  for (const role of ["assistant", "user"]) {
-    const message = { role, content };
-    await save([message]);
+  for (const row of missed.slice(0, 2)) {
+    const message = { role: row.role, content: [650, 650, 650].map(block) };
+    await save([{ ...row, ...message }]);
     for (const maxBytes of [request.maxBytes, 2048]) {
       const { page, bytes } = await subscribe({ maxBytes });
       expect(bytes).toBeLessThan(12000);
       const budget = Math.min(maxBytes, 8192);
       expect(Buffer.byteLength(JSON.stringify(page.messages))).toBeLessThanOrEqual(budget);
       const meta = asOptionalRecord(asOptionalRecord(page.messages.at(-1))?.["__openclaw"]);
-      expect(meta?.reason).toBe("oversized");
-      assert(typeof meta?.id === "string");
-      expect(page.hasMore).toBe(true);
+      assert(page.hasMore === true && meta?.reason === "oversized" && typeof meta.id === "string");
+      delete ui.chatHistoryCursor;
+      await hydrate(page);
+      const marked = { ...meta, truncated: true, boundedTail: true };
+      expect(ui.chatMessages.at(-1)).toMatchObject({ role: row.role, __openclaw: marked });
       const full = await read("chat.message.get", { sessionKey: key, messageId: meta.id });
       expect(full.message).toMatchObject(message);
     }
