@@ -456,7 +456,10 @@ export function compactOpeningOverlapsSavedHistory(state: ChatState, result: Cha
   const messages = visibleChatHistoryMessages(
     Array.isArray(result.messages) ? result.messages : [],
   );
-  return (findHistoryTailEdge(messages, previousMessages, sameLeaf)?.overlap ?? -1) >= 0;
+  const overlaps = (rows: unknown[]) =>
+    (findHistoryTailEdge(rows, previousMessages, sameLeaf)?.overlap ?? -1) >= 0;
+  const clips = (row: unknown) => pendingTailEntry(boundedHistoryRow(row)) && overlaps([row]);
+  return overlaps(messages) && !(result.boundedTail && messages.some(clips));
 }
 
 type HeldTail = { messages: unknown[]; pagination: ChatHistoryPagination; retainedBoundary?: true };
@@ -478,8 +481,8 @@ export async function recoverTailEntries(
     if (!held || !sessionId || !messageId || !position || !seq) {
       continue;
     }
-    const selector = { sessionId, messageId, limit: 1, maxBytes: CHAT_HISTORY_REQUEST_MAX_BYTES };
-    const { client, sessionKey, agentId, ownsChat } = captureOlderHistoryWindow(state, selector);
+    const query = { sessionId, messageId, limit: 1, maxBytes: CHAT_HISTORY_REQUEST_MAX_BYTES };
+    const { client, sessionKey: key, agentId, ownsChat } = captureOlderHistoryWindow(state, query);
     if (!client) {
       return;
     }
@@ -494,14 +497,7 @@ export async function recoverTailEntries(
     };
     let page: ChatHistoryResult;
     try {
-      page = await requestOlderChatHistoryPage(
-        client,
-        sessionKey,
-        agentId,
-        selector,
-        ownsChat,
-        signal,
-      );
+      page = await requestOlderChatHistoryPage(client, key, agentId, query, ownsChat, signal);
     } catch (error) {
       if (!isRetryableChatReadError(error, "chat.history")) {
         return;
@@ -662,7 +658,7 @@ function reconcileHistoryTail(options: {
         }
         state.chatHistoryPagination = joined.pagination;
         commitCurrentChatHistorySnapshot(state);
-        await recoverTailEntries(state, current, signal, rows.filter(pendingTailEntry));
+        await recoverTailEntries(state, current, signal, joined.messages.filter(pendingTailEntry));
       },
     };
   }
