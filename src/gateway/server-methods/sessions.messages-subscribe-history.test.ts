@@ -22,13 +22,14 @@ import { SerializedJsonArray } from "../serialized-json.js";
 import { createSessionMessageSubscriberRegistry } from "../server-chat-state.js";
 import { createRequestGatewayMethodRegistry, handleGatewayRequest } from "../server-methods.js";
 import { sharingPolicyClient } from "../session-sharing.test-utils.js";
-import { historyPayload, seedHistoryTranscript } from "./chat-history-fixture.test-support.js";
+import { seedHistoryTranscript } from "./chat-history-fixture.test-support.js";
 import { requestHistory } from "./chat-history-fixtures.test-support.js";
 import * as historyPages from "./chat-history-pages.js";
 import { createHistoryReadContext } from "./chat-history.test-helpers.js";
+import { chatRpc } from "./chat-rpc-fixture.test-support.js";
 import { registerActiveRpcSourceForTest } from "./rpc-source-fixtures.test-support.js";
 import { disposeSessionReadContexts } from "./sessions-read-cache.test-support.js";
-import { ownedSessionEntry } from "./sessions-read-fixture.test-support.js";
+import { seedSharedProfileSession } from "./sessions-sharing-state.test-support.js";
 import { sessionSubscriptionHandlers } from "./sessions-subscriptions.js";
 import { prepareSubscriptionFixture } from "./sessions.messages-subscribe-wait.test-support.js";
 import type { RespondFn } from "./types.js";
@@ -44,63 +45,56 @@ it.each([
   { scope: "operator.sessions.read", catalog: "missing", onDemand: false },
   { scope: "operator.read", catalog: "missing", onDemand: false },
   { scope: "operator.read", catalog: "unavailable", onDemand: false },
-])(
-  "uses the admitted $scope scope for on-demand subscription commands ($catalog)",
-  ({ scope, catalog, onDemand }) =>
-    withOpenClawTestState({ scenario: "minimal" }, async (state) => {
-      const { cfg, client, subscribers } = await prepareSubscriptionFixture(state, "tail", scope);
-      cfg.agents = { ownership: "explicit", entries: { main: {}, writer: {} } };
-      await state.writeConfig(cfg);
-      setRuntimeConfigSnapshot(cfg);
-      client.connect.caps = [GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL];
-      const sessionKey = "agent:writer:notes";
-      const target = { agentId: "writer", sessionKey, sessionId: "sess-writer" };
-      const entry = ownedSessionEntry(target.sessionId, Date.now(), "history-owner");
-      await upsertSessionEntryCore(target, entry);
-      await seedHistoryTranscript(target, [["first", { role: "user", content: "First" }]]);
-      const commands = [{ name: "status", textAliases: ["/status"] }];
-      const methodRegistry = createRequestGatewayMethodRegistry(sessionSubscriptionHandlers);
-      const approval = projectOperatorApprovalSnapshot(createPendingRecord(), "");
-      assert(approval?.status === "pending");
-      const replay = { sessionKey, updatedAtMs: 1, truncated: false, approvals: [approval] };
-      const release = vi.fn();
-      const runId = "run-writer";
-      const text = "live reply ".repeat(1200);
-      const storeScope = resolvePhysicalSessionStorePath(target, cfg);
-      const active = { projectSessionActive: true };
-      const source = await registerActiveRpcSourceForTest(runId, active, { ...target, storeScope });
-      try {
-        const context = await createHistoryReadContext({
-          getRuntimeConfig: () => cfg,
-          getGatewayMethodRegistry: catalog === "missing" ? undefined : () => methodRegistry,
-          unavailableGatewayMethods: new Set(catalog === "unavailable" ? ["commands.list"] : []),
-          subscribeSessionMessageEvents: subscribers.subscribe,
-          listSessionPendingApprovals: async () => ({ replay, isCurrent: () => true, release }),
-          readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
-        });
-        prepareGatewayRecipientProfile(client);
-        expect(client.preparedSessionProfile?.role).toBe("view");
-        context.chatRunState.getOrCreate(runId).buffer = text;
-        const respond = vi.fn<RespondFn>();
-        const initialHistory = { limit: 10, maxBytes: 256 * 1024 };
-        const params = { key: sessionKey, includeApprovals: true, initialHistory };
-        const method = "sessions.messages.subscribe";
-        const req = { type: "req" as const, id: "tail", method, params };
-        const dispatch = { client, context, methodRegistry, respond };
-        await handleGatewayRequest({ ...dispatch, req, isWebchatConnect: () => true });
-        const { initialHistory: result, approvalReplay } = historyPayload(respond);
-        expect(approvalReplay).toEqual(replay);
-        expect(result).toMatchObject({ ok: true, payload: { inFlightRun: { runId, text } } });
-        const payload = asOptionalRecord(asOptionalRecord(result)?.payload);
-        const metadata = asOptionalRecord(payload?.metadata);
-        expect(metadata?.commands).toEqual(onDemand ? undefined : commands);
-        expect(release).toHaveBeenCalledOnce();
-      } finally {
-        source.release();
-        subscribers.unsubscribeAll(client.connId);
-        await disposeSessionReadContexts();
-      }
-    }),
+])("$scope on-demand commands ($catalog)", ({ scope, catalog, onDemand }) =>
+  withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+    const { cfg, client, subscribers } = await prepareSubscriptionFixture(state, "tail", scope);
+    cfg.agents = { ownership: "explicit", entries: { main: {}, writer: {} } };
+    await state.writeConfig(cfg);
+    setRuntimeConfigSnapshot(cfg);
+    client.connect.caps = [GATEWAY_CLIENT_CAPS.CHAT_SUBSCRIPTION_TAIL];
+    const key = "agent:writer:notes";
+    const target = { agentId: "writer", sessionKey: key, sessionId: "sess-writer" };
+    await seedSharedProfileSession(key, target.sessionId, "history-owner", target.agentId);
+    await seedHistoryTranscript(target, [["first", { role: "user", content: "First" }]]);
+    const commands = [{ name: "status", textAliases: ["/status"] }];
+    const registry = createRequestGatewayMethodRegistry(sessionSubscriptionHandlers);
+    const approval = projectOperatorApprovalSnapshot(createPendingRecord(), "");
+    assert(approval?.status === "pending");
+    const replay = { sessionKey: key, updatedAtMs: 1, truncated: false, approvals: [approval] };
+    const release = vi.fn();
+    const runId = "run-writer";
+    const text = "live reply ".repeat(1200);
+    const storeScope = resolvePhysicalSessionStorePath(target, cfg);
+    const active = { projectSessionActive: true };
+    const source = await registerActiveRpcSourceForTest(runId, active, { ...target, storeScope });
+    try {
+      const context = await createHistoryReadContext({
+        getRuntimeConfig: () => cfg,
+        getGatewayMethodRegistry: catalog === "missing" ? undefined : () => registry,
+        unavailableGatewayMethods: new Set(catalog === "unavailable" ? ["commands.list"] : []),
+        subscribeSessionMessageEvents: subscribers.subscribe,
+        listSessionPendingApprovals: async () => ({ replay, isCurrent: () => true, release }),
+        readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
+      });
+      prepareGatewayRecipientProfile(client);
+      expect(client.preparedSessionProfile?.role).toBe("view");
+      context.chatRunState.getOrCreate(runId).buffer = text;
+      const sub = { key, includeApprovals: true, initialHistory: { limit: 10, maxBytes: 262144 } };
+      const [ok, raw, err] = await chatRpc(context, client, "sessions.messages.subscribe", sub);
+      const receipt = asOptionalRecord(raw);
+      assert(ok && err === undefined && receipt);
+      expect(receipt.approvalReplay).toEqual(replay);
+      const history = asOptionalRecord(receipt.initialHistory);
+      expect(history).toMatchObject({ ok: true, payload: { inFlightRun: { runId, text } } });
+      const metadata = asOptionalRecord(history?.payload)?.metadata;
+      expect(asOptionalRecord(metadata)?.commands).toEqual(onDemand ? undefined : commands);
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      source.release();
+      subscribers.unsubscribeAll(client.connId);
+      await disposeSessionReadContexts();
+    }
+  }),
 );
 
 it.each(["ready", "busy", "failed"] as const)(

@@ -836,7 +836,7 @@ export async function hydrateChatHistory(
       applyRun(historyProjection.runs, !state.chatRunId || state.chatRunId === previousRunId);
       commitSnapshot();
       switchTiming?.finish("ok");
-      if (startup && previousSessionId === state.currentSessionId) {
+      if (previousSessionId === state.currentSessionId) {
         continuation = restoreEntries().catch(() => undefined);
       }
       return {

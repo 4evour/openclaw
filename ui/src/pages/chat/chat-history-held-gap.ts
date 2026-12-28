@@ -35,6 +35,7 @@ import {
   readOlderHistoryWindow,
   requestOlderChatHistoryPage,
 } from "./chat-history-request.ts";
+import { isRetryableChatReadError } from "./chat-history-retry.ts";
 import {
   type ChatHistoryResult,
   boundedHistoryRow,
@@ -462,8 +463,9 @@ type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) =
 
 export const recoverTailEntries: CatchUp = async (state, current, signal) => {
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
+  const ownsLeaf = () => current() && state.chatDisplayedLeafEntryId === leaf;
   for (const row of state.chatMessages.filter(pendingTailEntry)) {
-    const held = current() && state.chatMessages.includes(row);
+    const held = ownsLeaf() && state.chatMessages.includes(row);
     const messageId = persistedMessageEntryId(row);
     const position = nativeHistoryMessagePosition(row);
     const seq = readSessionMessageSequence(row);
@@ -472,7 +474,15 @@ export const recoverTailEntries: CatchUp = async (state, current, signal) => {
     }
     const selector = { sessionId, messageId, limit: 1, maxBytes: CHAT_HISTORY_REQUEST_MAX_BYTES };
     const window = captureOlderHistoryWindow(state, selector);
-    const page = (await readOlderHistoryWindow(window, signal))?.result;
+    let page: ChatHistoryResult | undefined;
+    try {
+      page = (await readOlderHistoryWindow(window, signal))?.result;
+    } catch (error) {
+      if (window.isCurrent() && isRetryableChatReadError(error, "chat.history")) {
+        continue;
+      }
+      return;
+    }
     const index = state.chatMessages.indexOf(row);
     const nextLeaf = page?.sessionInfo?.activeLeafEntryId;
     const matches = (part: unknown) => {
@@ -486,9 +496,8 @@ export const recoverTailEntries: CatchUp = async (state, current, signal) => {
       );
     };
     if (
-      !current() ||
+      !ownsLeaf() ||
       index < 0 ||
-      state.chatDisplayedLeafEntryId !== leaf ||
       (nextLeaf !== undefined && leaf !== undefined && nextLeaf !== leaf) ||
       !page?.messages?.length ||
       page.windowReset ||
