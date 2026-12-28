@@ -463,17 +463,11 @@ type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) =
 export const recoverTailEntries: CatchUp = async (state, current, signal) => {
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
   for (const row of state.chatMessages.filter(pendingTailEntry)) {
+    const held = current() && state.chatMessages.includes(row);
     const messageId = persistedMessageEntryId(row);
     const position = nativeHistoryMessagePosition(row);
     const seq = readSessionMessageSequence(row);
-    if (
-      !sessionId ||
-      !messageId ||
-      !position ||
-      !seq ||
-      !current() ||
-      !state.chatMessages.includes(row)
-    ) {
+    if (!held || !sessionId || !messageId || !position || !seq) {
       continue;
     }
     const selector = { sessionId, messageId, limit: 1, maxBytes: CHAT_HISTORY_REQUEST_MAX_BYTES };
@@ -481,17 +475,6 @@ export const recoverTailEntries: CatchUp = async (state, current, signal) => {
     const page = (await readOlderHistoryWindow(window, signal))?.result;
     const index = state.chatMessages.indexOf(row);
     const nextLeaf = page?.sessionInfo?.activeLeafEntryId;
-    if (
-      !current() ||
-      index < 0 ||
-      state.chatDisplayedLeafEntryId !== leaf ||
-      (nextLeaf !== undefined && leaf !== undefined && nextLeaf !== leaf) ||
-      !page?.messages?.length ||
-      page.windowReset ||
-      historySessionId(page) !== sessionId
-    ) {
-      return;
-    }
     const matches = (part: unknown) => {
       const at = nativeHistoryMessagePosition(part);
       return (
@@ -502,7 +485,16 @@ export const recoverTailEntries: CatchUp = async (state, current, signal) => {
         asNullableRecord(part)?.role === asNullableRecord(row)?.role
       );
     };
-    if (!page.messages.every(matches)) {
+    if (
+      !current() ||
+      index < 0 ||
+      state.chatDisplayedLeafEntryId !== leaf ||
+      (nextLeaf !== undefined && leaf !== undefined && nextLeaf !== leaf) ||
+      !page?.messages?.length ||
+      page.windowReset ||
+      historySessionId(page) !== sessionId ||
+      !page.messages.every(matches)
+    ) {
       return;
     }
     const updated = state.chatMessages.toSpliced(index, 1, ...page.messages);

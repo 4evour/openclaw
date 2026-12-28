@@ -806,6 +806,12 @@ export async function hydrateChatHistory(
     if (previousSessionId && nextSessionId && previousSessionId !== nextSessionId) {
       pruneReplacedHistoryTools?.(state);
     }
+    const restoreEntries = async (gap?: Promise<void>) => {
+      await gap;
+      if (isCurrent() && state.chatMessages.some(pendingTailEntry)) {
+        return (await loadHeldHistoryGap()).recoverTailEntries(state, isCurrent, read.signal);
+      }
+    };
     if (isHistoryCursor(response)) {
       if (!response.sessionInfo) {
         throw new Error("chat history delta omitted uncached session metadata");
@@ -830,6 +836,9 @@ export async function hydrateChatHistory(
       applyRun(historyProjection.runs, !state.chatRunId || state.chatRunId === previousRunId);
       commitSnapshot();
       switchTiming?.finish("ok");
+      if (startup && previousSessionId === state.currentSessionId) {
+        continuation = restoreEntries().catch(() => undefined);
+      }
       return {
         messages: state.chatMessages,
         deltaCursor: response.deltaCursor,
@@ -944,14 +953,7 @@ export async function hydrateChatHistory(
     switchTiming?.finish("ok");
     if (!beforeReset && cursor === undefined && res.boundedTail) {
       const gap = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
-      const restoreEntries = async () => {
-        await gap;
-        if (isCurrent() && state.chatMessages.some(pendingTailEntry)) {
-          const { recoverTailEntries } = await loadHeldHistoryGap();
-          await recoverTailEntries(state, isCurrent, read.signal);
-        }
-      };
-      continuation = restoreEntries().catch(() => undefined);
+      continuation = restoreEntries(gap).catch(() => undefined);
     }
 
     return res;

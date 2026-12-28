@@ -184,9 +184,8 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     expect(asOptionalRecord(page.stateRevision)?.commands).toBe(retained);
     tail = page;
   }
-  assert(tail);
+  assert(typeof tail?.deltaCursor === "string" && typeof tail.olderCursor === "string");
   const { deltaCursor: cursor, olderCursor } = tail;
-  assert(typeof cursor === "string" && typeof olderCursor === "string");
   const older = await read("chat.history", { sessionKey: key, cursor: olderCursor });
   assert(Array.isArray(older.messages));
   expect([...older.messages, ...tail.messages]).toMatchObject(expected);
@@ -250,12 +249,9 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     signedText("Use the north entrance.".padEnd(5120, "b"), "final_answer", "answer"),
   ];
   await save([{ role: "assistant", content: summary }]);
-  const { page: control } = await subscribe(request, legacy);
-  const parts = control.messages.slice(-2);
-  expect(parts).toMatchObject([
-    { openclawStreamFallback: { itemId: "checking" } },
-    { role: "assistant" },
-  ]);
+  const parts = (await subscribe(request, legacy)).page.messages.slice(-2);
+  const progressRow = { openclawStreamFallback: { itemId: "checking" } };
+  expect(parts).toMatchObject([progressRow, { role: "assistant" }]);
   delete ui.chatHistoryCursor;
   await hydrate((await subscribe(request)).page);
   await vi.waitFor(() => expect(ui.chatMessages.slice(-2)).toEqual(parts));
@@ -263,6 +259,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     const message = { role: row.role, content: [650, 650, 650].map(block) };
     await save([{ ...row, ...message }]);
     const { page: ordinary } = await subscribe(request, legacy);
+    const restored = () => expect(ui.chatMessages.at(-1)).toEqual(ordinary.messages.at(-1));
     for (const maxBytes of [request.maxBytes, 2048]) {
       const { page, bytes } = await subscribe({ maxBytes });
       expect(bytes).toBeLessThan(12000);
@@ -274,10 +271,19 @@ test("bounds only the opted-in browser subscription and pages back complete rows
       await hydrate(page);
       const marked = { ...meta, truncated: true, boundedTail: true };
       expect(ui.chatMessages.at(-1)).toMatchObject({ role: row.role, __openclaw: marked });
-      await vi.waitFor(() => expect(ui.chatMessages.at(-1)).toEqual(ordinary.messages.at(-1)));
+      await vi.waitFor(restored);
       const full = await read("chat.message.get", { sessionKey: key, messageId: meta.id });
       expect(full.message).toMatchObject(message);
     }
+    delete ui.chatHistoryCursor;
+    const { page: clipped } = await subscribe(request);
+    assert(typeof clipped.deltaCursor === "string");
+    ui.request.mockRejectedValueOnce(error);
+    await hydrate(clipped);
+    const { page: resumed } = await subscribe({ cursor: clipped.deltaCursor });
+    expect(resumed.kind).toBe("delta");
+    await hydrate(resumed);
+    await vi.waitFor(restored);
   }
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
