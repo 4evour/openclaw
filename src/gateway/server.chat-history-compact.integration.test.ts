@@ -193,11 +193,16 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const ui = makeChatHost({ sessionKey: key, requestHandlers: {} });
   const error = { code: "UNAVAILABLE", message: "busy", retryable: true };
   const failure = { ok: false as const, error, boundedTail: true };
-  const hydrate = async (payload?: Page) => {
+  const hydrate = async (payload?: Page, lateCursor = false) => {
     const initialHistory = payload ? { ok: true as const, payload } : failure;
     const receipt = sleepWithAbort(payload ? 0 : 2700).then(() => ({ key, initialHistory }));
     vi.spyOn(ui.sessions, "subscribeMessages").mockReturnValueOnce(receipt);
+    const cached = ui.chatHistoryCursor;
+    ui.chatHistoryCursor = payload?.kind ? cached : undefined;
     const ready = syncSelectedSessionMessageSubscription(ui, { initialHistory: true, force: true });
+    if (lateCursor) {
+      ui.chatHistoryCursor = cached;
+    }
     await loadChatHistory(ui, { startup: true, deferBranches: true });
     expect(await ready).toBe(true);
   };
@@ -225,7 +230,6 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   await hydrate(delta);
   expect(ui.chatHistoryPagination.totalMessages).toBe(20);
   await save(missed.slice(1));
-  delete ui.chatHistoryCursor;
   const { page: next } = await subscribe(request);
   const inFlightRun = { runId: "active", text: "Live reply", events: [] };
   ui.request.mockClear().mockImplementationOnce((method, params) => {
@@ -253,7 +257,6 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   const parts = (await subscribe(request, legacy)).page.messages.slice(-2);
   const progressRow = { openclawStreamFallback: { itemId: "checking" } };
   expect(parts).toMatchObject([progressRow, { role: "assistant" }]);
-  delete ui.chatHistoryCursor;
   await hydrate((await subscribe(request)).page);
   await vi.waitFor(() => expect(ui.chatMessages.slice(-2)).toEqual(parts));
   for (const row of missed.slice(0, 2)) {
@@ -268,15 +271,13 @@ test("bounds only the opted-in browser subscription and pages back complete rows
       expect(Buffer.byteLength(JSON.stringify(page.messages))).toBeLessThanOrEqual(budget);
       const meta = asOptionalRecord(asOptionalRecord(page.messages.at(-1))?.["__openclaw"]);
       assert(page.hasMore === true && meta?.reason === "oversized" && typeof meta.id === "string");
-      delete ui.chatHistoryCursor;
-      await hydrate(page);
+      await hydrate(page, maxBytes === request.maxBytes);
       const marked = { ...meta, truncated: true, boundedTail: true };
       expect(ui.chatMessages.at(-1)).toMatchObject({ role: row.role, __openclaw: marked });
       await vi.waitFor(restored);
       const full = await read("chat.message.get", { sessionKey: key, messageId: meta.id });
       expect(full.message).toMatchObject(message);
     }
-    delete ui.chatHistoryCursor;
     const { page: clipped } = await subscribe(request);
     assert(typeof clipped.deltaCursor === "string");
     ui.request.mockRejectedValueOnce(new GatewayRequestError(error));
@@ -290,7 +291,6 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   }
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
-  delete ui.chatHistoryCursor;
   ui.request.mockClear().mockResolvedValue(next);
   await Promise.all([hydrate(), vi.advanceTimersByTimeAsync(3200)]);
   await hydrate(reset);

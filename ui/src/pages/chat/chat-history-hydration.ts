@@ -951,7 +951,7 @@ export async function hydrateChatHistory(
 
     applyRun(historyProjection.runs, resetStream, observedRunActivity);
     switchTiming?.finish("ok");
-    if (!beforeReset && cursor === undefined && res.boundedTail) {
+    if (!beforeReset && res.boundedTail) {
       const visible = restoreEntries().catch(() => undefined);
       const gap = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
       continuation = Promise.all([visible, gap]).then(() => undefined);
