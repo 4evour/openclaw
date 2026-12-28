@@ -16,10 +16,9 @@ it("keeps no-flag native history rows complete and chronological", () => {
     const content = [{ type: "text", text: id.repeat(4000) }];
     return { role, content, __openclaw: { id, seq: index + 1 } };
   });
-  const pagination = { offset: 0, totalMessages: 3, rawPageMessages: 3 };
+  const page = { messages: rows, pagination: { offset: 0, totalMessages: 3, rawPageMessages: 3 } };
   const opts = { entry: undefined, maxHistoryBytes: 256 * 1024, messageId: undefined };
-  const input = { messages: structuredClone(rows), pagination };
-  const { messages, hasMore } = prepareChatHistoryResponsePage(input, opts);
+  const { messages, hasMore } = prepareChatHistoryResponsePage(structuredClone(page), opts);
   expect({ messages, hasMore }).toEqual({ messages: rows, hasMore: false });
 });
 

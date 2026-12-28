@@ -4,22 +4,24 @@ import { readTranscriptDisplayPosition } from "../../../../src/chat/transcript-d
 type TailRetry = { expanded: false; retryLabel: () => string; onRetryFullMessage: () => void };
 export const tailEntryRetries = new WeakMap<object, TailRetry>();
 
-export function pendingTailEntry(message: unknown): message is object {
-  return asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.boundedTail === true;
-}
+const historyMetadata = (message: unknown) =>
+  asNullableRecord(asNullableRecord(message)?.["__openclaw"]);
+
+export const pendingTailEntry = (row: unknown): row is object =>
+  historyMetadata(row)?.boundedTail === true;
 
 export function boundedHistoryRow(message: unknown) {
-  const m = asNullableRecord(message);
-  const meta = asNullableRecord((m?.role === "user" || m?.role === "assistant") && m["__openclaw"]);
-  return meta?.truncated === true && meta.reason === "oversized"
-    ? { ...m, __openclaw: { ...meta, boundedTail: true } }
+  const meta = historyMetadata(message);
+  const row = asNullableRecord(message);
+  return meta?.truncated === true &&
+    meta.reason === "oversized" &&
+    (row?.role === "user" || row?.role === "assistant")
+    ? { ...row, __openclaw: { ...meta, boundedTail: true } }
     : message;
 }
 
 export function nativeHistoryMessagePosition(message: unknown) {
-  return readTranscriptDisplayPosition(
-    asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.transcriptPosition,
-  );
+  return readTranscriptDisplayPosition(historyMetadata(message)?.transcriptPosition);
 }
 
 export function chatHistoryTrimOrder(messages: readonly unknown[]): Uint32Array | undefined {

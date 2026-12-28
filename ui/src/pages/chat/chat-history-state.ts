@@ -48,6 +48,10 @@ type ChatHistoryLoadRequest = {
 
 type ChatHistoryConnection = Pick<ChatState, "client" | "sessions" | "connectionEpoch">;
 
+export type HistoryGap = (host: ChatState, live: () => boolean, stop: AbortSignal) => Promise<void>;
+type PendingGap = () => HistoryGap | undefined;
+export const pendingHistoryGaps = new WeakMap<AbortSignal, PendingGap>();
+
 type ChatHistoryLoadState =
   | { phase: "idle" }
   | ({ phase: "pending-connection" } & ChatHistoryLoadRequest)
@@ -72,6 +76,8 @@ type ChatHistoryLoadState =
     } & ChatHistoryLoadRequest)
   | {
       phase: "committed";
+      recoveryScope?: GatewayBrowserClient["recoveryScope"];
+      resumeTail?: { current: () => boolean; gap?: PendingGap };
       sessions: ChatHistorySessions;
       client: GatewayBrowserClient;
       connectionEpoch: number;
@@ -244,6 +250,9 @@ export function retireChatHistoryRead(state: ChatState, resume = false): void {
   const requests = chatHistoryRequests(state);
   const read = requests.historyRead;
   const load = requests.historyLoad;
+  if (!resume && load.phase === "committed") {
+    delete load.resumeTail;
+  }
   if (!read && (resume || !isChatHistoryLoading(load))) {
     return;
   }
@@ -253,7 +262,21 @@ export function retireChatHistoryRead(state: ChatState, resume = false): void {
   if (view) {
     delete view.ownCancellationRuns;
   }
-  requests.historyVersion += 1;
+  const version = ++requests.historyVersion;
+  if (resume && load.phase === "committed" && read) {
+    const leaf = state.chatDisplayedLeafEntryId;
+    load.resumeTail = {
+      gap: pendingHistoryGaps.get(read.signal),
+      current: () =>
+        requests.historyVersion === version &&
+        requests.historyLoad === load &&
+        state.connected &&
+        matchesChatSendTarget(state, load) &&
+        state.chatDisplayedLeafEntryId === leaf &&
+        !load.client.offlineRecoveryRetired &&
+        load.recoveryScope === load.client.recoveryScope,
+    };
+  }
   if (!resume && isChatHistoryLoading(load)) {
     setChatHistoryLoad(state, { phase: "idle" });
     state.chatLoading = false;
@@ -278,6 +301,7 @@ export function setChatHistoryLoad(state: ChatState, load: ChatHistoryLoadState)
     state.resetChatInputHistoryNavigation?.();
   } else if (load.phase === "committed") {
     delete requests.recallInvalidated;
+    load.recoveryScope = load.client.recoveryScope;
     requests.acceptedHistory = load;
     const target = requests.sendTarget;
     if (!target || target.sessionId !== load.sessionId || !matchesChatSendTarget(state, target)) {

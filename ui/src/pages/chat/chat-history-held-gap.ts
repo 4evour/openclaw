@@ -45,7 +45,12 @@ import {
   historySessionId,
   resolveChatHistoryPagination,
 } from "./chat-history-snapshot.ts";
-import { chatHistoryRequests } from "./chat-history-state.ts";
+import {
+  chatHistoryRequests,
+  matchesChatHistoryTarget,
+  pendingHistoryGaps,
+  type HistoryGap,
+} from "./chat-history-state.ts";
 import {
   materializeVisibleAssistantStreamMessages,
   historyStreamVisibility,
@@ -178,26 +183,26 @@ export function prepareHeldHistory(
     !chatHistoryRequests(state).windowReset?.isCurrent() &&
     res.windowReset !== true &&
     (!previousSessionId || !nextSessionId || previousSessionId === nextSessionId);
-  const preloaded =
+  const { acceptedHistory: prior } = chatHistoryRequests(state);
+  const reuseHeld =
     res.boundedTail &&
     !beforeReset &&
-    !chatHistoryRequests(state).acceptedHistory &&
     state.chatDisplayedLeafEntryId &&
-    state.chatDisplayedLeafEntryId === res.sessionInfo?.activeLeafEntryId;
-  const preferComplete = (row: unknown) => {
-    const entry = pendingTailEntry(row) && savedEntry(row);
-    const saved = entry && previousMessages.filter((part) => savedEntry(part)?.key === entry.key);
-    return saved && saved.length && saved.every((part) => boundedHistoryRow(part) === part)
-      ? saved
-      : [row];
-  };
+    state.chatDisplayedLeafEntryId === res.sessionInfo?.activeLeafEntryId &&
+    (!prior ||
+      (prior.connectionEpoch !== state.connectionEpoch &&
+        prior.sessionId === previousSessionId &&
+        matchesChatHistoryTarget(state, prior.sessionKey, prior.requestAgentId) &&
+        prior.recoveryScope &&
+        prior.recoveryScope === state.client?.recoveryScope &&
+        !state.client.offlineRecoveryRetired));
   const tail =
     retainsTranscriptIdentity && heldSession
       ? reconcileHistoryTail({
           sameLeaf:
             state.chatDisplayedLeafEntryId === undefined ||
             state.chatDisplayedLeafEntryId === nextDisplayedLeafEntryId,
-          nextMessages: preloaded ? visibleMessages.flatMap(preferComplete) : visibleMessages,
+          nextMessages: reuseHeld ? keepFull(visibleMessages, previousMessages) : visibleMessages,
           nextPagination,
           nextSessionId,
           previousMessages,
@@ -394,17 +399,15 @@ function oldestPositionedHistoryMessage(messages: unknown[]) {
   return oldest;
 }
 
-const rawAt = (rows: unknown[] = [], i = 0) => rows.at(chatHistoryTrimOrder(rows)?.at(i) ?? i);
+const rawAt = (rows: unknown[], i = 0) => rows.at(chatHistoryTrimOrder(rows)?.at(i) ?? i);
 
 function savedEnd(last: unknown, first: unknown, start: number | null, total = 0) {
-  const end = readSessionMessageSequence(last);
-  const id = nativeHistoryMessageSourceId(last);
-  if (!total || !end || end < total || !id || persistedMessageEntryId(last) !== id) {
+  const end = savedEntry(last);
+  if (!total || !end || end.seq < total || end.messageId !== nativeHistoryMessageSourceId(last)) {
     return null;
   }
-  const source = nativeHistoryMessagePosition(first)?.source;
-  const sameSource = source && nativeHistoryMessagePosition(last)?.source === source;
-  return sameSource && readSessionMessageSequence(first) === start ? end : null;
+  const sameSource = nativeHistoryMessagePosition(first)?.source === end.source;
+  return sameSource && readSessionMessageSequence(first) === start ? end.seq : null;
 }
 
 function retainedRawHistoryStart(pagination: ChatHistoryPagination): number | null {
@@ -477,7 +480,6 @@ export function compactOpeningOverlapsSavedHistory(state: ChatState, result: Cha
 }
 
 type HeldTail = { messages: unknown[]; pagination: ChatHistoryPagination; retainedBoundary?: true };
-type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) => Promise<void>;
 
 function savedEntry(row: unknown) {
   const messageId = persistedMessageEntryId(row);
@@ -487,8 +489,15 @@ function savedEntry(row: unknown) {
     return undefined;
   }
   const key = JSON.stringify([messageId, seq, at.source, at.rawSeq, asNullableRecord(row)?.role]);
-  return { messageId, seq, key };
+  return { messageId, seq, key, source: at.source };
 }
+
+const keepFull = (rows: unknown[], held: unknown[]) =>
+  rows.flatMap((row) => {
+    const entry = pendingTailEntry(row) && savedEntry(row);
+    const saved = entry && held.filter((part) => savedEntry(part)?.key === entry.key);
+    return saved && saved.length && saved.every((m) => boundedHistoryRow(m) === m) ? saved : [row];
+  });
 
 export async function recoverTailEntries(
   state: ChatState,
@@ -497,25 +506,25 @@ export async function recoverTailEntries(
   rows = state.chatMessages.filter(pendingTailEntry),
 ) {
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
-  for (const row of rows) {
+  const { client, sessionKey: key, agentId, ownsChat } = captureOlderHistoryWindow(state, null);
+  if (!client || !sessionId) {
+    return;
+  }
+  const ownsLeaf = () => ownsChat() && state.chatDisplayedLeafEntryId === leaf;
+  const replace = (source: object, parts: unknown[]) => {
+    const index = state.chatMessages.indexOf(source);
+    if (index < 0 || !ownsLeaf()) {
+      return false;
+    }
+    publishChatSessionProjectionMessages(state, state.chatMessages.toSpliced(index, 1, ...parts));
+    return true;
+  };
+  for (const row of rows.toReversed()) {
     const entry = state.chatMessages.includes(row) && savedEntry(row);
-    if (!entry || !sessionId || !current() || state.chatDisplayedLeafEntryId !== leaf) {
+    if (!entry || !current() || !ownsLeaf()) {
       continue;
     }
     const query = { sessionId, messageId: entry.messageId, limit: 1, maxBytes: entryBudget };
-    const { client, sessionKey: key, agentId, ownsChat } = captureOlderHistoryWindow(state, query);
-    if (!client) {
-      return;
-    }
-    const replace = (source: unknown, parts: unknown[]) => {
-      const live = ownsChat() && state.chatDisplayedLeafEntryId === leaf;
-      const index = live ? state.chatMessages.indexOf(source) : -1;
-      if (index < 0) {
-        return false;
-      }
-      publishChatSessionProjectionMessages(state, state.chatMessages.toSpliced(index, 1, ...parts));
-      return true;
-    };
     let page: ChatHistoryResult;
     try {
       page = await requestOlderChatHistoryPage(client, key, agentId, query, ownsChat, signal);
@@ -523,7 +532,7 @@ export async function recoverTailEntries(
       if (!isRetryableChatReadError(error, "chat.history")) {
         return;
       }
-      const failed = { ...asNullableRecord(row) };
+      const failed = { ...row };
       const retryLabel = () => `${t("common.retry")} #${entry.seq}`;
       const onRetryFullMessage = () => {
         const pending = { ...failed };
@@ -562,7 +571,7 @@ function reconcileHistoryTail(options: {
   previousMessages: unknown[];
   previousPagination: ChatHistoryPagination;
   previousSessionId: string | null;
-}): (HeldTail & { catchUp?: CatchUp }) | null {
+}): (HeldTail & { catchUp?: HistoryGap }) | null {
   if (!options.previousSessionId || options.previousSessionId !== options.nextSessionId) {
     return null;
   }
@@ -597,9 +606,11 @@ function reconcileHistoryTail(options: {
   }
   const nextStart = retainedRawHistoryStart(options.nextPagination);
   const { edge, overlap } = matched;
-  const previousEnd = options.nextPagination.boundedTail
-    ? savedEnd(rawAt(options.previousMessages, -1), rawAt(messages), nextStart, previousTotal)
-    : previousTotal;
+  const { boundedTail, olderCursor: cursor, nextOffset: offset } = options.nextPagination;
+  const previousEnd =
+    boundedTail && overlap < 0
+      ? savedEnd(rawAt(options.previousMessages, -1), rawAt(messages), nextStart, previousTotal)
+      : previousTotal;
   const adjoining =
     options.sameLeaf &&
     typeof previousTotal === "number" &&
@@ -608,67 +619,72 @@ function reconcileHistoryTail(options: {
       ? nextStart <= previousTotal + 1
       : nextStart - 1 === previousEnd);
   if (overlap < 0 && !adjoining) {
-    const { boundedTail, olderCursor, nextOffset } = options.nextPagination;
     const first = previousEnd ? previousEnd + Number(options.sameLeaf) : 0;
     const limit = nextStart && first ? nextStart - first : 0;
-    if (!boundedTail || !olderCursor || !nextOffset || limit < 1 || limit > 8) {
+    if (!boundedTail || !cursor || !offset || limit < 1 || limit > 8) {
       return reconciled;
     }
-    const selector = { cursor: olderCursor, limit, maxBytes: 8192 } as const;
-    return {
-      ...reconciled,
-      async catchUp(state, current, signal) {
-        const window = captureOlderHistoryWindow(state, selector);
-        const leaf = state.chatDisplayedLeafEntryId;
-        const page = await readOlderHistoryWindow(window, signal);
-        if (!page?.isCurrent() || !current() || chatHistoryRequests(state).retireOlderPages) {
+    const selector = { cursor, limit, maxBytes: 8192 };
+    const catchUp: HistoryGap = async (state, current, signal) => {
+      const window = captureOlderHistoryWindow(state, selector);
+      const leaf = state.chatDisplayedLeafEntryId;
+      const requests = chatHistoryRequests(state);
+      const held = () => leaf === state.chatDisplayedLeafEntryId && !requests.retireOlderPages;
+      pendingHistoryGaps.set(signal, () => (held() && window.isCurrent() ? catchUp : undefined));
+      let page;
+      try {
+        page = await readOlderHistoryWindow(window, signal);
+      } finally {
+        pendingHistoryGaps.delete(signal);
+      }
+      if (!page?.isCurrent() || !current() || !held()) {
+        return;
+      }
+      const older = page.result;
+      if (
+        older.windowReset ||
+        historySessionId(older) !== options.nextSessionId ||
+        (!older.olderCursor && (first !== 1 || older.hasMore))
+      ) {
+        return;
+      }
+      const rows = older.messages?.map(boundedHistoryRow) ?? [];
+      let previous: string | undefined;
+      let end = first - 1;
+      for (const index of chatHistoryTrimOrder(rows) ?? rows.keys()) {
+        const row = rows[index];
+        const at = nativeHistoryMessagePosition(row);
+        const seq = readSessionMessageSequence(row);
+        const key = JSON.stringify([seq, nativeHistoryMessageSourceId(row), at?.rawSeq]);
+        if (at?.source !== edge?.position.source || seq !== (previous === key ? end : end + 1)) {
           return;
         }
-        const older = page.result;
-        if (older.windowReset || historySessionId(older) !== options.nextSessionId) {
-          return;
-        }
-        const rows = older.messages?.map(boundedHistoryRow) ?? [];
-        const order = chatHistoryTrimOrder(rows);
-        const physical = order ? Array.from(order, (i) => rows[i]) : rows;
-        const ids = physical.map(nativeHistoryMessageSourceId);
-        const positions = physical.map(nativeHistoryMessagePosition);
-        const raw = positions.map((p) => p?.rawSeq);
-        const seqs = physical.map((row) => readSessionMessageSequence(row));
-        const groups = seqs.filter(
-          (seq, i) => seq !== seqs[i - 1] || ids[i] !== ids[i - 1] || raw[i] !== raw[i - 1],
-        );
-        if (
-          (!older.olderCursor && (first !== 1 || older.hasMore)) ||
-          groups.length !== limit ||
-          groups.some((seq, i) => seq !== first + i) ||
-          positions.some((position) => position?.source !== edge?.position.source)
-        ) {
-          return;
-        }
-        const nextPagination = { ...options.nextPagination, nextOffset: nextOffset + limit };
-        const joined = reconcileHistoryTail({ ...options, nextMessages: rows, nextPagination });
-        if (!joined?.retainedBoundary || leaf !== state.chatDisplayedLeafEntryId) {
-          return;
-        }
-        const saved = rows.map((row) => readSessionMessageIdentity(row));
-        const sends = saved.flatMap((id) => (id?.sendId && !id.isImported ? [id.sendId] : []));
-        retireChatSubmissionDisplay(state, new Set(sends));
-        const before = state.chatMessages;
-        const next = prependUniqueNativeMessages(joined.messages, before);
-        publishChatSessionProjectionMessages(state, next);
-        const added = state.chatMessages.length - before.length;
-        for (let i = 0; i < added && state.chatStreamSegments.length; i++) {
-          prunePersistedAssistantStreamSegments(state, state.chatMessages[i]);
-        }
-        if (added > 0 && state.chatRunId) {
-          reconcileNativeToolPreambles(state, state.chatRunId);
-        }
-        state.chatHistoryPagination = joined.pagination;
-        commitCurrentChatHistorySnapshot(state);
-        await recoverTailEntries(state, current, signal, joined.messages.filter(pendingTailEntry));
-      },
+        previous = key;
+        end = seq;
+      }
+      const nextPagination = { ...options.nextPagination, nextOffset: offset + limit };
+      const joined = reconcileHistoryTail({ ...options, nextMessages: rows, nextPagination });
+      if (end + 1 !== nextStart || !joined?.retainedBoundary) {
+        return;
+      }
+      const saved = rows.map((row) => readSessionMessageIdentity(row));
+      const sends = saved.flatMap((id) => (id?.sendId && !id.isImported ? [id.sendId] : []));
+      retireChatSubmissionDisplay(state, new Set(sends));
+      const before = state.chatMessages;
+      const retained = keepFull(joined.messages, previousMessages);
+      publishChatSessionProjectionMessages(state, prependUniqueNativeMessages(retained, before));
+      const added = state.chatMessages.length - before.length;
+      for (let i = 0; i < added && state.chatStreamSegments.length; i++) {
+        prunePersistedAssistantStreamSegments(state, state.chatMessages[i]);
+      }
+      if (added > 0 && state.chatRunId) {
+        reconcileNativeToolPreambles(state, state.chatRunId);
+      }
+      state.chatHistoryPagination = joined.pagination;
+      commitCurrentChatHistorySnapshot(state);
+      await recoverTailEntries(state, current, signal, retained.filter(pendingTailEntry));
     };
+    return { ...reconciled, catchUp };
   }
   const prefix = edge
     ? previousMessages.filter((message) => {
@@ -685,7 +701,6 @@ function reconcileHistoryTail(options: {
   if (unavailable && prefix.length === 0) {
     return reconciled;
   }
-  const boundedTail = options.previousPagination.hasMore && options.nextPagination.boundedTail;
   const previousStart = retainedRawHistoryStart(options.previousPagination);
   const nextOffset =
     previousStart !== null && typeof nextTotal === "number"
@@ -696,7 +711,7 @@ function reconcileHistoryTail(options: {
     messages: [...prefix, ...messages],
     pagination: {
       ...options.previousPagination,
-      ...(boundedTail ? { boundedTail } : {}),
+      ...(options.previousPagination.hasMore && boundedTail ? { boundedTail } : {}),
       ...(unavailable ? { needsBoundary: true as const } : {}),
       ...(nextTotal !== undefined ? { totalMessages: nextTotal } : {}),
       ...(options.previousPagination.hasMore && nextOffset !== undefined ? { nextOffset } : {}),

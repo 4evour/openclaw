@@ -7,7 +7,11 @@ import {
   resolveUiSelectedSessionAgentId,
 } from "../../lib/sessions/session-key.ts";
 import { refreshChatBranches } from "./chat-history-branches.ts";
-import { hydrateChatHistory, type RecoveredChatHistory } from "./chat-history-hydration.ts";
+import {
+  hydrateChatHistory,
+  restoreHistoryTail,
+  type RecoveredChatHistory,
+} from "./chat-history-hydration.ts";
 import type { ObservedChatHistoryResult } from "./chat-history-snapshot.ts";
 import { historySessionId } from "./chat-history-snapshot.ts";
 import {
@@ -241,6 +245,13 @@ export function resumePendingChatHistoryLoad(
   startup = false,
 ): Promise<ObservedChatHistoryResult | undefined> | undefined {
   const load = getChatHistoryLoadState(state);
+  if (load.phase === "committed" && load.resumeTail) {
+    const { current, gap } = load.resumeTail;
+    delete load.resumeTail;
+    if (current() && !chatHistoryRequests(state).historyRead) {
+      return restoreHistoryTail(state, current, undefined, gap?.());
+    }
+  }
   if (
     load.phase === "pending-connection" ||
     load.phase === "pending-presentation" ||

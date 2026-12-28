@@ -20,7 +20,7 @@ import { formatMissingOperatorReadScopeMessage } from "../../lib/permission-erro
 import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
 import { isCompletedAssistantReply, hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
 import type { prepareHistoryStream as prepareLiveHistoryStream } from "./chat-history-live-stream.ts";
-import { boundedHistoryRow, pendingTailEntry } from "./chat-history-pagination.ts";
+import * as tail from "./chat-history-pagination.ts";
 import {
   type ChatHistoryRecovery,
   captureChatHistoryRun,
@@ -43,6 +43,7 @@ import {
   commitCurrentChatHistorySnapshot,
 } from "./chat-history-snapshot.ts";
 import {
+  type HistoryGap,
   beginHistoryRequest,
   chatHistoryRequests,
   getAcceptedChatHistorySession,
@@ -101,6 +102,30 @@ const resetReads = new WeakMap<NonNullable<ResetOwner | ResetRead["failure"]>, R
 
 function loadHeldHistoryGap() {
   return import("./chat-history-held-gap.ts");
+}
+
+export function restoreHistoryTail(
+  state: ChatState,
+  current: () => boolean,
+  active?: AbortController,
+  gap?: HistoryGap,
+) {
+  const pending = state.chatMessages.filter(tail.pendingTailEntry);
+  const rows = active ? pending : pending.filter((row) => !tail.tailEntryRetries.has(row));
+  if (!rows.length && !gap) {
+    return undefined;
+  }
+  const requests = chatHistoryRequests(state);
+  const read = active ?? (requests.historyRead = new AbortController());
+  const { signal } = read;
+  const entries =
+    rows.length &&
+    loadHeldHistoryGap().then((page) => page.recoverTailEntries(state, current, signal, rows));
+  return Promise.allSettled([gap?.(state, current, signal), entries]).then((): undefined => {
+    if (!active && requests.historyRead === read) {
+      delete requests.historyRead;
+    }
+  });
 }
 
 function lastHistoryMessage(messages: readonly unknown[] | undefined, delta = false) {
@@ -805,11 +830,6 @@ export async function hydrateChatHistory(
     if (previousSessionId && nextSessionId && previousSessionId !== nextSessionId) {
       pruneReplacedHistoryTools?.(state);
     }
-    const restoreEntries = async () => {
-      if (state.chatMessages.some(pendingTailEntry)) {
-        return (await loadHeldHistoryGap()).recoverTailEntries(state, isCurrent, read.signal);
-      }
-    };
     if (isHistoryCursor(response)) {
       if (!response.sessionInfo) {
         throw new Error("chat history delta omitted uncached session metadata");
@@ -835,7 +855,7 @@ export async function hydrateChatHistory(
       commitSnapshot();
       switchTiming?.finish("ok");
       if (previousSessionId === state.currentSessionId) {
-        continuation = restoreEntries().catch(() => undefined);
+        continuation = restoreHistoryTail(state, isCurrent, read);
       }
       return {
         messages: state.chatMessages,
@@ -856,7 +876,7 @@ export async function hydrateChatHistory(
     requests.compactOpeningMs = requests.compactOpeningSessionKey ? openingMs : undefined;
     const messages = Array.isArray(res.messages) ? res.messages : [];
     const nextPagination = resolveChatHistoryPagination(res);
-    const rows = res.boundedTail === true ? messages.map(boundedHistoryRow) : messages;
+    const rows = res.boundedTail === true ? messages.map(tail.boundedHistoryRow) : messages;
     const visibleMessages = visibleChatHistoryMessages(rows);
     const previousTerminalMessages = reconcileAuthoritativeTerminalHistory({
       host: state,
@@ -949,8 +969,8 @@ export async function hydrateChatHistory(
     applyRun(historyProjection.runs, resetStream, observedRunActivity);
     switchTiming?.finish("ok");
     if (res.boundedTail && (!beforeReset || res.windowReset === true)) {
-      const gap = !beforeReset && held?.tail?.catchUp?.(state, isCurrent, read.signal);
-      continuation = Promise.allSettled([restoreEntries(), gap]).then(() => undefined);
+      const gap = beforeReset ? undefined : reconciledHistory?.catchUp;
+      continuation = restoreHistoryTail(state, isCurrent, read, gap);
     }
 
     return res;

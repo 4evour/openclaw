@@ -149,8 +149,8 @@ export function requestSharedHistory(
     historyState,
     compactOpening,
   );
-  const receipt: { ok: boolean; boundedTail?: unknown } | undefined = initialHistory?.result;
-  const bounded = receipt?.ok === false && receipt.boundedTail === true;
+  const receipt = initialHistory?.result;
+  const bounded = receipt?.ok === false && "boundedTail" in receipt && receipt.boundedTail === true;
   const requestKey = baseRequestKey + JSON.stringify([params.limit, params.knownState]);
   let owners = sharedChatHistoryRequests.get(client);
   if (!owners) {
@@ -188,7 +188,8 @@ export function requestSharedHistory(
     const controller = new AbortController();
     const deadline = new AbortController();
     const subscribers = new Set([consumer]);
-    const retryTail = bounded && cursor === undefined ? prepared : undefined;
+    const retryTail = bounded && prepared && cursor === undefined;
+    const wire = retryTail ? { ...params, retryInitialHistory: true } : params;
     const attempt = async (signal: AbortSignal, afterTimeout: boolean) => {
       const initial = prepared;
       prepared = undefined;
@@ -216,7 +217,6 @@ export function requestSharedHistory(
       if (initial && !initial.result.ok) {
         throw new GatewayRequestError(initial.result.error);
       }
-      const wire = retryTail?.isCurrent() ? { ...params, retryInitialHistory: true } : params;
       const response = attachHistoryActivity(
         initial?.result.ok
           ? (initial.result.payload as ChatHistoryResponse) // SAFETY: canonical chat.startup payload.

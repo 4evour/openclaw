@@ -86,8 +86,9 @@ export function prepareGroupMessage(
   ) {
     details.pluginMessageId = details.reactionMessageId;
   }
+  const tailEntry = pendingTailEntry(item.message) ? item.message : undefined;
   const fullMessage = details?.fullMessage;
-  if (fullMessage && !pendingTailEntry(item.message)) {
+  if (fullMessage && !tailEntry) {
     const { messageId } = fullMessage;
     const expansion = opts.getAssistantMessageExpansion?.(messageId);
     if (
@@ -102,7 +103,7 @@ export function prepareGroupMessage(
     role === "user"
       ? userMessageDelivery(item.message, opts.pendingSteer, opts.activeInputRunId)
       : undefined;
-  return { item, source, actions: details, ownsActions, ...delivery };
+  return { item, source, actions: details, ownsActions, tailEntry, ...delivery };
 }
 
 export function prepareMessageGroupFrame(

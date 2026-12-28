@@ -66,34 +66,28 @@ it.each([
     const text = "live reply ".repeat(1200);
     const storeScope = resolvePhysicalSessionStorePath(target, cfg);
     const active = { projectSessionActive: true };
-    const source = await registerActiveRpcSourceForTest(runId, active, { ...target, storeScope });
-    try {
-      const context = await createHistoryReadContext({
-        getRuntimeConfig: () => cfg,
-        getGatewayMethodRegistry: catalog === "missing" ? undefined : () => registry,
-        unavailableGatewayMethods: new Set(catalog === "unavailable" ? ["commands.list"] : []),
-        subscribeSessionMessageEvents: subscribers.subscribe,
-        listSessionPendingApprovals: async () => ({ replay, isCurrent: () => true, release }),
-        readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
-      });
-      prepareGatewayRecipientProfile(client);
-      expect(client.preparedSessionProfile?.role).toBe("view");
-      context.chatRunState.getOrCreate(runId).buffer = text;
-      const sub = { key, includeApprovals: true, initialHistory: { limit: 10, maxBytes: 262144 } };
-      const [ok, raw, err] = await chatRpc(context, client, "sessions.messages.subscribe", sub);
-      const receipt = asOptionalRecord(raw);
-      assert(ok && err === undefined && receipt);
-      expect(receipt.approvalReplay).toEqual(replay);
-      const history = asOptionalRecord(receipt.initialHistory);
-      expect(history).toMatchObject({ ok: true, payload: { inFlightRun: { runId, text } } });
-      const metadata = asOptionalRecord(history?.payload)?.metadata;
-      expect(asOptionalRecord(metadata)?.commands).toEqual(onDemand ? undefined : commands);
-      expect(release).toHaveBeenCalledOnce();
-    } finally {
-      source.release();
-      subscribers.unsubscribeAll(client.connId);
-      await disposeSessionReadContexts();
-    }
+    await registerActiveRpcSourceForTest(runId, active, { ...target, storeScope });
+    const context = await createHistoryReadContext({
+      getRuntimeConfig: () => cfg,
+      getGatewayMethodRegistry: catalog === "missing" ? undefined : () => registry,
+      unavailableGatewayMethods: new Set(catalog === "unavailable" ? ["commands.list"] : []),
+      subscribeSessionMessageEvents: subscribers.subscribe,
+      listSessionPendingApprovals: async () => ({ replay, isCurrent: () => true, release }),
+      readChatStartupProjection: async () => ({ metadata: { commands, swarmEnabled: false } }),
+    });
+    prepareGatewayRecipientProfile(client);
+    expect(client.preparedSessionProfile?.role).toBe("view");
+    context.chatRunState.getOrCreate(runId).buffer = text;
+    const sub = { key, includeApprovals: true, initialHistory: { limit: 10, maxBytes: 262144 } };
+    const [ok, raw, err] = await chatRpc(context, client, "sessions.messages.subscribe", sub);
+    subscribers.unsubscribeAll(client.connId);
+    assert(ok && err === undefined);
+    expect(raw).toHaveProperty("approvalReplay", replay);
+    const history = asOptionalRecord(asOptionalRecord(raw)?.initialHistory);
+    expect(history).toMatchObject({ ok: true, payload: { inFlightRun: { runId, text } } });
+    const metadata = asOptionalRecord(history?.payload)?.metadata;
+    expect(asOptionalRecord(metadata)?.commands).toEqual(onDemand ? undefined : commands);
+    expect(release).toHaveBeenCalledOnce();
   }),
 );
 
