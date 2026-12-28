@@ -25,8 +25,10 @@ import { retainPersistedStreamPrefix } from "./chat-history-live-stream.ts";
 import {
   chatHistoryTrimOrder,
   nativeHistoryMessagePosition,
+  pendingTailEntry,
   type ChatHistoryPagination,
 } from "./chat-history-pagination.ts";
+import { CHAT_HISTORY_REQUEST_MAX_BYTES } from "./chat-history-request-params.ts";
 import {
   CHAT_HISTORY_OLDER_PAGE_LIMIT,
   captureOlderHistoryWindow,
@@ -457,6 +459,60 @@ export function compactOpeningOverlapsSavedHistory(state: ChatState, result: Cha
 
 type HeldTail = { messages: unknown[]; pagination: ChatHistoryPagination; retainedBoundary?: true };
 type CatchUp = (state: ChatState, current: () => boolean, signal: AbortSignal) => Promise<void>;
+
+export const recoverTailEntries: CatchUp = async (state, current, signal) => {
+  const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
+  for (const row of state.chatMessages.filter(pendingTailEntry)) {
+    const messageId = persistedMessageEntryId(row);
+    const position = nativeHistoryMessagePosition(row);
+    const seq = readSessionMessageSequence(row);
+    if (
+      !sessionId ||
+      !messageId ||
+      !position ||
+      !seq ||
+      !current() ||
+      !state.chatMessages.includes(row)
+    ) {
+      continue;
+    }
+    const selector = { sessionId, messageId, limit: 1, maxBytes: CHAT_HISTORY_REQUEST_MAX_BYTES };
+    const window = captureOlderHistoryWindow(state, selector);
+    const page = (await readOlderHistoryWindow(window, signal))?.result;
+    const index = state.chatMessages.indexOf(row);
+    const nextLeaf = page?.sessionInfo?.activeLeafEntryId;
+    if (
+      !current() ||
+      index < 0 ||
+      state.chatDisplayedLeafEntryId !== leaf ||
+      (nextLeaf !== undefined && leaf !== undefined && nextLeaf !== leaf) ||
+      !page?.messages?.length ||
+      page.windowReset ||
+      historySessionId(page) !== sessionId
+    ) {
+      return;
+    }
+    const matches = (part: unknown) => {
+      const at = nativeHistoryMessagePosition(part);
+      return (
+        persistedMessageEntryId(part) === messageId &&
+        readSessionMessageSequence(part) === seq &&
+        at?.source === position.source &&
+        at.rawSeq === position.rawSeq &&
+        asNullableRecord(part)?.role === asNullableRecord(row)?.role
+      );
+    };
+    if (!page.messages.every(matches)) {
+      return;
+    }
+    const updated = state.chatMessages.toSpliced(index, 1, ...page.messages);
+    publishChatSessionProjectionMessages(state, updated);
+    for (const part of page.messages) {
+      prunePersistedAssistantStreamSegments(state, part);
+    }
+    commitCurrentChatHistorySnapshot(state);
+  }
+};
 
 function reconcileHistoryTail(options: {
   sameLeaf: boolean;

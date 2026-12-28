@@ -10,6 +10,7 @@ import { refreshSlashCommands } from "../../ui/src/lib/chat/slash-command-catalo
 import { syncSelectedSessionMessageSubscription } from "../../ui/src/pages/chat/chat-history-subscription.ts";
 import { loadChatHistory } from "../../ui/src/pages/chat/chat-history.ts";
 import { makeChatHost } from "../../ui/src/pages/chat/chat-host.test-support.ts";
+import { signedText } from "../../ui/src/pages/chat/chat-thread-fixtures.test-support.ts";
 import {
   applyChatCacheSnapshot,
   cacheChatSessionSnapshot,
@@ -244,9 +245,24 @@ test("bounds only the opted-in browser subscription and pages back complete rows
   expect(ui.chatHistoryPagination).toMatchObject({ olderCursor, boundedTail: true });
   const { page: reset } = await subscribe({ cursor: "stale" });
   expect(reset.kind).toBe("reset");
+  const summary = [
+    signedText("Checking the museum schedule.".padEnd(6144, "a"), "commentary", "checking"),
+    signedText("Use the north entrance.".padEnd(5120, "b"), "final_answer", "answer"),
+  ];
+  await save([{ role: "assistant", content: summary }]);
+  const { page: control } = await subscribe(request, legacy);
+  const parts = control.messages.slice(-2);
+  expect(parts).toMatchObject([
+    { openclawStreamFallback: { itemId: "checking" } },
+    { role: "assistant" },
+  ]);
+  delete ui.chatHistoryCursor;
+  await hydrate((await subscribe(request)).page);
+  await vi.waitFor(() => expect(ui.chatMessages.slice(-2)).toEqual(parts));
   for (const row of missed.slice(0, 2)) {
     const message = { role: row.role, content: [650, 650, 650].map(block) };
     await save([{ ...row, ...message }]);
+    const { page: ordinary } = await subscribe(request, legacy);
     for (const maxBytes of [request.maxBytes, 2048]) {
       const { page, bytes } = await subscribe({ maxBytes });
       expect(bytes).toBeLessThan(12000);
@@ -258,6 +274,7 @@ test("bounds only the opted-in browser subscription and pages back complete rows
       await hydrate(page);
       const marked = { ...meta, truncated: true, boundedTail: true };
       expect(ui.chatMessages.at(-1)).toMatchObject({ role: row.role, __openclaw: marked });
+      await vi.waitFor(() => expect(ui.chatMessages.at(-1)).toEqual(ordinary.messages.at(-1)));
       const full = await read("chat.message.get", { sessionKey: key, messageId: meta.id });
       expect(full.message).toMatchObject(message);
     }

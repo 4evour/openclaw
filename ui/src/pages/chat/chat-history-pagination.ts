@@ -1,6 +1,10 @@
 import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
 import { readTranscriptDisplayPosition } from "../../../../src/chat/transcript-display-position.ts";
 
+export function pendingTailEntry(message: unknown) {
+  return asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.boundedTail === true;
+}
+
 export function nativeHistoryMessagePosition(message: unknown) {
   return readTranscriptDisplayPosition(
     asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.transcriptPosition,

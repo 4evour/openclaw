@@ -13,6 +13,7 @@ import {
   isProviderVoiceTranscript,
   resolveAssistantReplyPhase,
 } from "../chat-assistant-reply.ts";
+import { pendingTailEntry } from "../chat-history-pagination.ts";
 import { readPendingSendStatus } from "../chat-thread-items.ts";
 import { hasForwardedSource } from "../chat-turn-boundary.ts";
 import { steerTargetRunId } from "../stream-causal-boundary.ts";
@@ -86,7 +87,7 @@ export function prepareGroupMessage(
     details.pluginMessageId = details.reactionMessageId;
   }
   const fullMessage = details?.fullMessage;
-  if (fullMessage) {
+  if (fullMessage && !pendingTailEntry(item.message)) {
     const { messageId } = fullMessage;
     const expansion = opts.getAssistantMessageExpansion?.(messageId);
     if (

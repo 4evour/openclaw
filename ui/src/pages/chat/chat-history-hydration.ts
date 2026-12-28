@@ -20,6 +20,7 @@ import { formatMissingOperatorReadScopeMessage } from "../../lib/permission-erro
 import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
 import { isCompletedAssistantReply, hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
 import type { prepareHistoryStream as prepareLiveHistoryStream } from "./chat-history-live-stream.ts";
+import { pendingTailEntry } from "./chat-history-pagination.ts";
 import {
   type ChatHistoryRecovery,
   captureChatHistoryRun,
@@ -941,8 +942,16 @@ export async function hydrateChatHistory(
 
     applyRun(historyProjection.runs, resetStream, observedRunActivity);
     switchTiming?.finish("ok");
-    if (!beforeReset && cursor === undefined) {
-      continuation = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
+    if (!beforeReset && cursor === undefined && res.boundedTail) {
+      const gap = held?.tail?.catchUp?.(state, isCurrent, read.signal).catch(() => undefined);
+      const restoreEntries = async () => {
+        await gap;
+        if (isCurrent() && state.chatMessages.some(pendingTailEntry)) {
+          const { recoverTailEntries } = await loadHeldHistoryGap();
+          await recoverTailEntries(state, isCurrent, read.signal);
+        }
+      };
+      continuation = restoreEntries().catch(() => undefined);
     }
 
     return res;
