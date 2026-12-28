@@ -1,8 +1,8 @@
 import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
 import { readTranscriptDisplayPosition } from "../../../../src/chat/transcript-display-position.ts";
-import type { AssistantMessageDisclosure } from "./components/chat-message-text-preparation.ts";
 
-export const tailEntryRetries = new WeakMap<object, AssistantMessageDisclosure>();
+type TailRetry = { expanded: false; retryLabel: () => string; onRetryFullMessage: () => void };
+export const tailEntryRetries = new WeakMap<object, TailRetry>();
 
 export function pendingTailEntry(message: unknown): message is object {
   return asNullableRecord(asNullableRecord(message)?.["__openclaw"])?.boundedTail === true;
