@@ -103,23 +103,28 @@ describe("handleSendChat browser annotation context", () => {
   );
 
   it.each(["/btw", "/side"])(
-    "sends the question and image together on %s and keeps both for retry on failure",
+    "sends the quoted reply and image on %s and keeps both for retry on failure",
     async (command) => {
       const chatMessage = `${command} Describe this image`;
+      const reply = { messageId: "m", sourceMessageId: "s", senderLabel: "Bot", text: "Lake" };
       const { attachments, dataUrls } = createDeliveryAttachmentBatch();
       const openSessionCompanion = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
       const host = makeChatHost({
         requestHandlers: {},
         chatMessage,
+        chatReplyTarget: reply,
         chatAttachments: [attachments[0]!],
         openSessionCompanion,
       });
       await handleSendChat(host);
       expect(host.chatMessage).toBe(chatMessage);
+      expect(host.chatReplyTarget).toEqual(reply);
       expect(getChatAttachmentDataUrl(host.chatAttachments[0]!)).toBe(dataUrls[0]);
       await handleSendChat(host);
-      const turn = ["Describe this image", [expect.objectContaining({ dataUrl: dataUrls[0] })]];
+      const question = "> **Bot:** Lake\n\nDescribe this image";
+      const turn = [question, [expect.objectContaining({ dataUrl: dataUrls[0] })]];
       expect(openSessionCompanion.mock.calls).toEqual([turn, turn]);
+      expect(host.chatReplyTarget).toBeNull();
       expect(host.chatMessage).toBe("");
       expect(host.chatAttachments).toEqual([]);
       expect(host.request.mock.calls.some(([method]) => method === "chat.send")).toBe(false);
@@ -127,12 +132,14 @@ describe("handleSendChat browser annotation context", () => {
   );
 
   it.each([["/side", ""]])(
-    "opens companion intent %s %s without sending annotation context",
+    "opens %s %s without sending the selected reply or annotation context",
     async (command, question) => {
       const attachment = createBrowserAnnotationAttachment("companion", "Review the page");
+      const reply = { messageId: "m", text: "Lake" };
       const openSessionCompanion = vi.fn(() => true);
       const host = makeChatHost({
         requestHandlers: {},
+        chatReplyTarget: reply,
         chatAttachments: [attachment],
         chatMessage: `${command} ${question}`.trim(),
         openSessionCompanion,
@@ -142,6 +149,7 @@ describe("handleSendChat browser annotation context", () => {
 
       expect(openSessionCompanion).toHaveBeenCalledWith(question);
       expect(host.chatMessage).toBe("");
+      expect(host.chatReplyTarget).toEqual(reply);
       expect(host.chatLocalInputHistoryBySession[host.sessionKey]?.[0]?.text).toBe(
         `${command} ${question}`.trim(),
       );

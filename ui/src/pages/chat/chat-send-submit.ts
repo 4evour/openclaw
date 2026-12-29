@@ -88,7 +88,7 @@ import {
   type ChatSubmitGuard,
 } from "./chat-submit-guard.ts";
 import { attachmentBatchRejection } from "./components/chat-attachment-admission.ts";
-import { recordNonTranscriptInputHistory } from "./input-history.ts";
+import { clearSubmittedChatInput, recordNonTranscriptInputHistory } from "./input-history.ts";
 import {
   captureOutboxPayloadOwner,
   outboxPayloadError,
@@ -340,11 +340,21 @@ async function submitChat(
         return undefined;
       }
       host.chatRunError = null;
-      const question = extractCompanionCommandQuestion(userMessage);
+      const text = extractCompanionCommandQuestion(userMessage);
       const images = deliveredAttachments.filter((item) => item.mimeType.startsWith("image/"));
-      const submitKey = chatSubmitKey(host, "local", message, images);
+      const reply = fromComposer ? previousReplyTarget : opts.replyTargetOverride;
+      const question = reply && (text || images.length) ? prependReplyQuote(text, reply) : text;
+      const submitKey = chatSubmitKey(host, "local", question, images);
       await withChatSubmitGuard(host, submitKey, submitGuardOptions, async () => {
         recordHistory();
+        if (fromComposer && reply && !question) {
+          const opened = await host.openSessionCompanion?.("");
+          if (opened && submitGuardOptions.isCurrent() && host.chatMessage === previousDraft) {
+            clearSubmittedChatInput(host);
+            host.composerDraftChanged?.();
+          }
+          return;
+        }
         if (images.length) {
           const sent = await host.openSessionCompanion?.(question, images);
           if (!sent || !submitGuardOptions.isCurrent()) {
@@ -356,6 +366,7 @@ async function submitChat(
           submitGuardOptions.scope,
           clearComposer(
             images.length ? { sentIds: new Set(images.map((image) => image.id)) } : "all",
+            Boolean(reply),
           ),
         );
         const opened = images.length > 0 || (await host.openSessionCompanion?.(question));
