@@ -1,9 +1,11 @@
 /* @vitest-environment jsdom */
 
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
+import { GatewayRequestError } from "../../api/gateway-connect-errors.ts";
 import { sessionsResult } from "../../lib/sessions/session-capability.test-support.ts";
 import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
 import { invalidateChatBranches, loadChatBranches } from "./chat-history-branches.ts";
+import { pendingTailEntry, tailEntryRetries } from "./chat-history-pagination.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
 import { chatHistoryRequests } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
@@ -50,46 +52,101 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("keeps Details and branches available during a resumed saved message read", async () => {
-  const transcriptPosition = { source: "history", rawSeq: 1 };
-  const entry = { id: "entry-1", seq: 1, transcriptPosition };
-  const saved = { ...nativeHistoryMessage(1), __openclaw: entry };
-  const clipped = {
-    ...nativeHistoryMessage(1, "Preview"),
-    __openclaw: { ...entry, truncated: true, reason: "oversized" },
-  };
-  const pending = Promise.withResolvers<ChatHistoryResult>();
-  const lookup = vi.fn(() => pending.promise);
-  const client = createTestGatewayClient((method) => {
-    if (method === "chat.startup") {
-      return { sessionId: "current", messages: [clipped], boundedTail: true };
+it.each([
+  ["automatic", 1],
+  ["Retry", 2],
+  ["Retry after a failed refresh", 3],
+  ["Retry across a failed refresh", 4],
+] as const)(
+  "keeps Details and branches available during a resumed saved message read (%s)",
+  async (mode, count) => {
+    const transcriptPosition = { source: "history", rawSeq: 1 };
+    const entry = { id: "entry-1", seq: 1, transcriptPosition };
+    const saved = { ...nativeHistoryMessage(1), __openclaw: entry };
+    const clipped = {
+      ...nativeHistoryMessage(1, "Preview"),
+      __openclaw: { ...entry, truncated: true, reason: "oversized" },
+    };
+    const pending = Promise.withResolvers<ChatHistoryResult>();
+    const retired = Promise.withResolvers<ChatHistoryResult>();
+    const lookup = vi.fn<(signal?: AbortSignal) => Promise<ChatHistoryResult>>(
+      () => pending.promise,
+    );
+    const interrupted = mode === "Retry across a failed refresh";
+    const failedRefresh = interrupted || mode === "Retry after a failed refresh";
+    if (mode !== "automatic") {
+      lookup.mockRejectedValueOnce(
+        new GatewayRequestError({ code: "UNAVAILABLE", message: "Try again", retryable: true }),
+      );
     }
-    if (method === "models.list") {
-      return { models: [] };
+    if (interrupted) {
+      lookup.mockReturnValueOnce(retired.promise);
     }
-    if (method === "sessions.list") {
-      return sessionsResult([]);
+    if (failedRefresh) {
+      lookup.mockRejectedValueOnce(
+        new GatewayRequestError({ code: "INVALID_REQUEST", message: "Refresh failed" }),
+      );
     }
-    return method === "chat.history" ? lookup() : {};
-  });
-  const { pane, state } = createTestChatPane({ client });
-  try {
-    await loadChatHistory(state, { startup: true, deferBranches: true });
-    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
-    await loadChatBranches(state);
-    expect(state.sessions.listBranches).toHaveBeenCalledOnce();
-    invalidateChatBranches(state);
-    pane.presented = false;
-    pane.presented = true;
-    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
-    expect(pane.transcriptReady).toBe(true);
-    expect.soft(pane.deferredSessionHydration).toBeNull();
-    expect.soft(state.sessions.listBranches).toHaveBeenCalledTimes(2);
-  } finally {
-    pending.resolve({ sessionId: "current", messages: [saved] });
-  }
-  await vi.waitFor(() => expect(state.chatMessages).toEqual([saved]));
-});
+    lookup.mockReturnValueOnce(retired.promise);
+    const client = createTestGatewayClient((method, _params, options) => {
+      if (method === "chat.startup") {
+        return { sessionId: "current", messages: [clipped], boundedTail: true };
+      }
+      if (method === "models.list") {
+        return { models: [] };
+      }
+      if (method === "sessions.list") {
+        return sessionsResult([]);
+      }
+      return method === "chat.history" ? lookup(options?.signal) : {};
+    });
+    const { pane, state } = createTestChatPane({ client });
+    try {
+      await loadChatHistory(state, { startup: true, deferBranches: true });
+      const retry = () => {
+        const row = state.chatMessages[0];
+        assert(pendingTailEntry(row));
+        const action = tailEntryRetries.get(row);
+        assert(action);
+        action.onRetryFullMessage();
+      };
+      if (mode !== "automatic") {
+        await vi.waitFor(() => expect(chatHistoryRequests(state).historyRead).toBeUndefined());
+        if (failedRefresh) {
+          if (interrupted) {
+            retry();
+          }
+          const previous = lookup.mock.calls.at(-1)?.[0];
+          await loadChatHistory(state, { fresh: true, deferBranches: true });
+          if (interrupted) {
+            expect(previous?.aborted).toBe(true);
+          }
+        }
+        retry();
+      }
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(count));
+      await loadChatBranches(state);
+      expect(state.sessions.listBranches).toHaveBeenCalledOnce();
+      invalidateChatBranches(state);
+      const signal = lookup.mock.calls.at(-1)?.[0];
+      expect(signal?.aborted).toBe(false);
+      pane.presented = false;
+      expect.soft(signal?.aborted).toBe(true);
+      pane.presented = true;
+      if (failedRefresh) {
+        retry();
+      }
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(count + 1));
+      expect(pane.transcriptReady).toBe(true);
+      expect.soft(pane.deferredSessionHydration).toBeNull();
+      expect.soft(state.sessions.listBranches).toHaveBeenCalledTimes(2);
+    } finally {
+      retired.resolve({ sessionId: "current", messages: [{ ...saved, content: "Stale" }] });
+      pending.resolve({ sessionId: "current", messages: [saved] });
+    }
+    await vi.waitFor(() => expect(state.chatMessages).toEqual([saved]));
+  },
+);
 
 it.each(["wheel", "keyboard", "touch"] as const)("pages a bounded tail on %s", async (input) => {
   const { pane, state, thread, request, evaluate, setHeight } = setup();

@@ -124,6 +124,7 @@ type ChatHistoryPaneRequests = {
   initialHistory?: InitialChatHistoryReceipt;
   compactOpeningSessionKey?: string;
   compactOpeningMs?: number;
+  historyReaders: number;
   historyRead?: AbortController;
   ownInputLookup?: {
     current: () => boolean;
@@ -155,6 +156,7 @@ export function chatHistoryRequests(owner: object): ChatHistoryPaneRequests {
   if (!requests) {
     requests = {
       historyVersion: 0,
+      historyReaders: 0,
       branchVersion: 0,
       branchQuery: undefined,
       branchDataScope: undefined,
@@ -244,6 +246,23 @@ export function isChatHistoryLoading(load: ChatHistoryLoadState): boolean {
     load.phase === "pending-presentation" ||
     load.phase === "in-flight"
   );
+}
+
+export function acquireHistoryRead(requests: ChatHistoryPaneRequests) {
+  if (!requests.historyRead || requests.historyRead.signal.aborted) {
+    requests.historyRead = new AbortController();
+    requests.historyReaders = 0;
+  }
+  const read = requests.historyRead;
+  requests.historyReaders += 1;
+  return {
+    read,
+    release: () => {
+      if (requests.historyRead === read && --requests.historyReaders === 0) {
+        delete requests.historyRead;
+      }
+    },
+  };
 }
 
 export function retireChatHistoryRead(state: ChatState, resume = false): void {

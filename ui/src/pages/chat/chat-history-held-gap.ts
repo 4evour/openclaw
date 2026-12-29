@@ -20,6 +20,7 @@ import {
   isVisibleChatHistoryMessage,
   visibleChatHistoryMessages,
 } from "../../lib/chat/message-visibility.ts";
+import { listen } from "../../lib/reactive/listener.ts";
 import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
 import { isCompletedAssistantReply } from "./chat-assistant-reply.ts";
 import { retainPersistedStreamPrefix } from "./chat-history-live-stream.ts";
@@ -46,6 +47,7 @@ import {
   resolveChatHistoryPagination,
 } from "./chat-history-snapshot.ts";
 import {
+  acquireHistoryRead,
   chatHistoryRequests,
   matchesChatHistoryTarget,
   pendingHistoryGaps,
@@ -502,7 +504,7 @@ const keepFull = (rows: unknown[], held: unknown[]) =>
 export async function recoverTailEntries(
   state: ChatState,
   current: () => boolean,
-  signal: AbortSignal | undefined,
+  signal: AbortSignal,
   rows = state.chatMessages.filter(pendingTailEntry),
 ) {
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
@@ -537,7 +539,21 @@ export async function recoverTailEntries(
       const onRetryFullMessage = () => {
         const pending = { ...failed };
         if (replace(failed, [pending])) {
-          void recoverTailEntries(state, ownsChat, undefined, [pending]).catch(() => undefined);
+          const requests = chatHistoryRequests(state);
+          const { read, release } = acquireHistoryRead(requests);
+          const live = () => !read.signal.aborted && ownsChat();
+          const restoreRetry = () => {
+            const load = requests.historyLoad;
+            if (load.phase !== "committed" || !load.resumeTail) {
+              replace(pending, [failed]);
+            }
+          };
+          const stopAbort = listen(read.signal, "abort", restoreRetry, { once: true });
+          const finish = () => {
+            stopAbort();
+            release();
+          };
+          void recoverTailEntries(state, live, read.signal, [pending]).then(finish, finish);
         }
       };
       tailEntryRetries.set(failed, { expanded: false, retryLabel, onRetryFullMessage });

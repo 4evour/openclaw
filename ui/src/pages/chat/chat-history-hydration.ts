@@ -44,6 +44,7 @@ import {
 } from "./chat-history-snapshot.ts";
 import {
   type HistoryGap,
+  acquireHistoryRead,
   beginHistoryRequest,
   chatHistoryRequests,
   getAcceptedChatHistorySession,
@@ -115,16 +116,15 @@ export function restoreHistoryTail(
   if (!rows.length && !gap) {
     return undefined;
   }
-  const requests = chatHistoryRequests(state);
-  const read = active ?? (requests.historyRead = new AbortController());
+  const { read, release } = active
+    ? { read: active, release: undefined }
+    : acquireHistoryRead(chatHistoryRequests(state));
   const { signal } = read;
   const entries =
     rows.length &&
     loadHeldHistoryGap().then((page) => page.recoverTailEntries(state, current, signal, rows));
   return Promise.allSettled([gap?.(state, current, signal), entries]).then((): undefined => {
-    if (!active && requests.historyRead === read) {
-      delete requests.historyRead;
-    }
+    release?.();
   });
 }
 
@@ -325,8 +325,7 @@ export async function hydrateChatHistory(
   const retry = requests.historyLoad.phase === "failed" ? requests.historyLoad : undefined;
   const pendingOwn = requests.ownInputLookup?.current() ? requests.ownInputLookup : undefined;
   requests.historyRead?.abort();
-  const read = new AbortController();
-  requests.historyRead = read;
+  const { read, release: releaseRead } = acquireHistoryRead(requests);
   const ownership = beginHistoryRequest(state, client, connectionEpoch, sessionKey, requestAgentId);
   const switchTiming = claimControlUiSessionSwitch() ?? claimControlUiAppOpen();
   const recoveryScope = client.recoveryScope;
@@ -409,7 +408,7 @@ export async function hydrateChatHistory(
   let waiting: typeof requests.historyLoad;
   const release = () => {
     if (requests.historyRead === read) {
-      delete requests.historyRead;
+      releaseRead();
       const refresh = requests.historyLoad.phase === "in-flight" && requests.historyLoad.refresh;
       if (
         watching &&
