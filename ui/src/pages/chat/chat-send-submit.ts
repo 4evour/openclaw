@@ -346,7 +346,8 @@ async function submitChat(
       const keepReply = Boolean(
         reply && ((!text && !images.length) || !acceptsChatAmbientContext(text)),
       );
-      const question = reply && !keepReply ? prependReplyQuote(text, reply) : text;
+      const quote = reply && !keepReply ? prependReplyQuote("", reply) : "";
+      const question = quote.replace(/(?<!\\)(?:\\\\)*\$(?=[\w:-]*[a-z])/gu, "\\$&") + text;
       const submitKey = chatSubmitKey(host, "local", message, images);
       await withChatSubmitGuard(host, submitKey, submitGuardOptions, async () => {
         recordHistory();
