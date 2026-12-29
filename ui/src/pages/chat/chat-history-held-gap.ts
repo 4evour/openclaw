@@ -22,7 +22,7 @@ import {
 } from "../../lib/chat/message-visibility.ts";
 import { listen } from "../../lib/reactive/listener.ts";
 import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
-import { isCompletedAssistantReply } from "./chat-assistant-reply.ts";
+import { isCompletedAssistantReply, resolveAssistantReplyPhase } from "./chat-assistant-reply.ts";
 import { retainPersistedStreamPrefix } from "./chat-history-live-stream.ts";
 import {
   boundedHistoryRow,
@@ -507,14 +507,6 @@ export async function recoverTailEntries(
   signal: AbortSignal,
   rows = state.chatMessages.filter(pendingTailEntry),
 ): Promise<void> {
-  const afterAnswer = rows.findLastIndex((row) => asNullableRecord(row)?.role === "assistant") + 1;
-  if (afterAnswer > 0 && afterAnswer < rows.length) {
-    await Promise.allSettled([
-      recoverTailEntries(state, current, signal, rows.slice(afterAnswer)),
-      recoverTailEntries(state, current, signal, rows.slice(0, afterAnswer)),
-    ]);
-    return;
-  }
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
   const { client, sessionKey: key, agentId, ownsChat } = captureOlderHistoryWindow(state, null);
   if (!client || !sessionId) {
@@ -529,8 +521,14 @@ export async function recoverTailEntries(
     publishChatSessionProjectionMessages(state, state.chatMessages.toSpliced(index, 1, ...parts));
     return true;
   };
-  for (const row of rows.toReversed()) {
-    const entry = state.chatMessages.includes(row) && savedEntry(row);
+  const isAnswer = (row: unknown) =>
+    asNullableRecord(row)?.role === "assistant" && resolveAssistantReplyPhase(row) !== "commentary";
+  const queue = rows.slice();
+  while (queue.length) {
+    const answer = queue.length > 1 && state.chatMessages.findLast(isAnswer);
+    const index = queue.findIndex((row) => row === answer);
+    const [row] = queue.splice(index, 1);
+    const entry = row && state.chatMessages.includes(row) && savedEntry(row);
     if (!entry || !current() || !ownsLeaf()) {
       continue;
     }

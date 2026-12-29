@@ -25,6 +25,7 @@ import { appendTranscriptMessage } from "../config/sessions/session-accessor.js"
 import { appendTranscriptMessages } from "../config/sessions/session-accessor.transcript-turn.js";
 import * as auth from "./server.auth.test-helpers.js";
 import { startGatewayServerHarness, type GatewayServerHarness } from "./server.e2e-ws-harness.js";
+import { readChatHistoryMessageId } from "./session-history-tail.js";
 import { loadGatewaySessionEntryReadOnlyAsync } from "./session-utils-store.js";
 import { installGatewayTestHooks, rpcReq } from "./test-helpers.js";
 
@@ -304,39 +305,55 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     }
     const { page: clipped } = await subscribe(request);
     assert(typeof clipped.deltaCursor === "string");
-    if (row.role === "user") {
-      const prompt = Promise.withResolvers<void>();
-      ui.request.mockClear().mockImplementationOnce(async (method, params) => {
-        await prompt.promise;
-        return read(method, params);
+    const promptLast = row.role === "user";
+    const entries = clipped.messages.slice(promptLast ? -2 : -3).map(readChatHistoryMessageId);
+    const order = promptLast ? entries : [entries[2], entries[0], entries[1]];
+    for (const interrupt of [false, true]) {
+      const stalled = Promise.withResolvers<void>();
+      ui.request.mockClear().mockImplementationOnce(read);
+      ui.request.mockImplementationOnce(async (method, params) => {
+        if (promptLast) {
+          expect.soft(ui.chatMessages.slice(-3, -1)).toEqual(parts);
+        }
+        await stalled.promise;
+        return interrupt ? {} : read(method, params);
       });
       try {
         await hydrate({ ...clipped, windowReset: true });
-        await vi.waitFor(() => {
-          expect(ui.request).toHaveBeenCalledTimes(2);
-          expect(ui.chatMessages.slice(-3, -1)).toEqual(parts);
-        });
-        expect(ui.chatMessages.slice(-1)).toMatchObject(clipped.messages.slice(-1));
+        await vi.waitFor(() => expect(ui.request).toHaveBeenCalledTimes(2));
+        const calls = ui.request.mock.calls;
+        const requested = calls.map(([, params]) => asOptionalRecord(params)?.messageId);
+        expect(requested).toEqual(order.slice(0, 2));
+        if (promptLast) {
+          expect(ui.chatMessages.slice(-1)).toMatchObject(clipped.messages.slice(-1));
+        } else {
+          restored();
+          expect(ui.chatMessages).not.toContainEqual(parts[0]);
+        }
+        if (interrupt) {
+          retireChatHistoryRead(ui, true);
+          await resumePendingChatHistoryLoad(ui);
+          expect(calls[2]?.slice(0, 2)).toEqual(calls[1]?.slice(0, 2));
+        }
       } finally {
-        prompt.resolve();
+        stalled.resolve();
       }
       await vi.waitFor(() =>
         expect(ui.chatMessages.slice(-3)).toEqual(ordinary.messages.slice(-3)),
       );
+      expect(ui.chatMessages).toEqual(expect.arrayContaining(parts));
+      expect(ui.request.mock.calls.at(-1)?.[1]).toMatchObject({ messageId: order.at(-1) });
     }
-    const stalled = Promise.withResolvers<unknown>();
-    ui.request.mockClear().mockImplementationOnce(read).mockReturnValueOnce(stalled.promise);
-    await hydrate({ ...clipped, windowReset: true });
-    await vi.waitFor(() => {
-      expect(ui.request).toHaveBeenCalledTimes(2);
-      restored();
-    });
-    expect(ui.chatMessages).not.toContainEqual(parts[0]);
-    retireChatHistoryRead(ui, true);
-    await resumePendingChatHistoryLoad(ui);
-    expect(ui.chatMessages).toEqual(expect.arrayContaining(parts));
-    expect(ui.request.mock.calls[2]?.slice(0, 2)).toEqual(ui.request.mock.calls[1]?.slice(0, 2));
-    stalled.resolve({});
+    if (promptLast) {
+      const other = makeChatHost({ sessionKey: key, requestHandlers: {} });
+      other.request.mockImplementation(read);
+      const messages = [...clipped.messages, segment];
+      await hydrate({ ...clipped, messages, windowReset: true }, other);
+      const full = [...ordinary.messages.slice(-3), segment];
+      await vi.waitFor(() => expect(other.chatMessages.slice(-4)).toEqual(full));
+      expect(other.request.mock.calls[0]?.[1]).toMatchObject({ messageId: order[0] });
+      ui.request.mockImplementationOnce(read);
+    }
     ui.request.mockRejectedValueOnce(new GatewayRequestError(error));
     await hydrate(clipped);
     await vi.waitFor(() => expect(ui.chatMessages).toEqual(expect.arrayContaining(parts)));

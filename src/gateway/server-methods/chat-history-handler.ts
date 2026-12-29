@@ -212,7 +212,6 @@ export async function handleChatHistoryRequest({
     const maxHistoryBytes = Math.min(maxBytes ?? Infinity, getMaxChatHistoryMessagesBytes());
     const maxResponseBytes = Math.min(maxBytes ?? 512 * 1024, maxHistoryBytes);
     const boundedTail = params.recentTail && !resolveClaudeCliHistoryBinding(historyEntry);
-    const pageBytes = boundedTail ? Math.min(maxResponseBytes, 8192) : maxResponseBytes;
     const effectiveMaxChars = resolveEffectiveChatHistoryMaxChars(maxChars);
     const projectMentions = createChannelMentionProjector(context, client, canonicalKey);
     const encodeResponse = acceptsSerializedJson === true && method === req.method;
@@ -220,8 +219,8 @@ export async function handleChatHistoryRequest({
       encodeResponse &&
       acceptsDeflatedSegments &&
       !resolveOperatorRolePolicy(client, context.getCommittedRuntimeConfig?.() ?? cfg)?.modelPolicy;
-    const readPage = (responseHistoryBytes: number) =>
-      readChatHistoryRequestPage(
+    const readPage = async (budget: number) => {
+      const page = await readChatHistoryRequestPage(
         {
           encodeResponse: encodeResponse && !pendingFailure,
           deflateResponse,
@@ -247,7 +246,7 @@ export async function handleChatHistoryRequest({
           canonicalKey,
           max,
           maxHistoryBytes,
-          responseHistoryBytes,
+          responseHistoryBytes: boundedTail ? Math.min(budget, 8192) : budget,
           effectiveMaxChars,
           toolResultMaxChars,
           offset,
@@ -256,6 +255,8 @@ export async function handleChatHistoryRequest({
         },
         { cfg, method, respond, signal, deltaCursor, projectMentions, pendingFailure },
       );
+      return page && { ...page, responseHistoryBytes: budget };
+    };
     const compatibilityOwnerAgentId = tryResolveSessionCompatibilityOwnerAgentId(cfg, sessionKey);
     const readInFlightRun = captureHistoryRunCut({
       ...runtimeScope,
@@ -266,7 +267,7 @@ export async function handleChatHistoryRequest({
       agentId: sessionAgentId,
       defaultAgentId: compatibilityOwnerAgentId,
     });
-    const initialPage = await readPage(pageBytes);
+    const initialPage = await readPage(maxResponseBytes);
     if (!initialPage) {
       return;
     }
@@ -362,9 +363,9 @@ export async function handleChatHistoryRequest({
     type PreparedPage = NonNullable<Awaited<ReturnType<typeof readPage>>>;
     let preambleReserve = 0;
     let preambleSource: TranscriptPreambleSource | undefined;
-    const presentRead = (read: SessionRowReadView, { historyPage, responsePage }: PreparedPage) => {
-      const { messages, messagesBytes, responseHistoryBytes, omission, ...responseFields } =
-        responsePage;
+    const presentRead = (read: SessionRowReadView, page: PreparedPage) => {
+      const { historyPage, responsePage: saved, responseHistoryBytes } = page;
+      const { messages, messagesBytes, responseHistoryBytes: cap, omission, ...fields } = saved;
       const currentSharing = readCurrentSharing(read);
       if (!currentSharing) {
         return undefined;
@@ -601,7 +602,7 @@ export async function handleChatHistoryRequest({
             !messageId &&
             !offset &&
             isCurrentSession &&
-            responseHistoryBytes === pageBytes &&
+            responseHistoryBytes === maxResponseBytes &&
             bytes + 2 <= maxResponseBytes
           ) {
             preambleReserve = bytes;
@@ -615,7 +616,7 @@ export async function handleChatHistoryRequest({
       if (omission) {
         reportOmittedChatHistory({
           ...omission,
-          maxHistoryBytes: responseHistoryBytes,
+          maxHistoryBytes: cap,
           logDebug: (message) => context.logGateway.debug(message),
         });
       }
@@ -629,7 +630,7 @@ export async function handleChatHistoryRequest({
         sessionKey,
         sessionId,
         messages,
-        ...responseFields,
+        ...fields,
         ...(boundedTail ? { boundedTail: true } : {}),
         pendingInputs,
         ...(inputReceipts ? { inputReceipts, inputConsumptions } : {}),
@@ -691,7 +692,7 @@ export async function handleChatHistoryRequest({
       );
     let publish = await presentPage(initialPage);
     if (preambleReserve) {
-      const page = await readPage(Math.min(pageBytes, maxResponseBytes - preambleReserve));
+      const page = await readPage(maxResponseBytes - preambleReserve);
       if (!page) {
         return;
       }
