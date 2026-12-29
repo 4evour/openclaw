@@ -427,11 +427,17 @@ describe("createApplicationGateway authentication diagnostics", () => {
     });
 
     it("retires an account change at unchanged settings without requiring presence", () => {
+      const original = gateway.pluginMemoryScope?.("workboard", "account-a");
+      expect(original).toBeDefined();
       const observed = vi.fn<(events: readonly EventLogEntry[]) => void>();
       gateway.subscribeEventLog(observed);
       disconnect();
       accept(hello("account-b"));
 
+      const replacement = gateway.pluginMemoryScope?.("workboard", "account-b");
+      expect(replacement).toBeDefined();
+      expect(replacement).not.toBe(original);
+      expect(gateway.pluginMemoryScope?.("workboard", "account-a")).toBeUndefined();
       expect(gateway.snapshot.selfUser).toBeNull();
       expect(gateway.connectionRevision).toBe(0);
       expect(gateway.eventLog).toEqual([]);
@@ -443,6 +449,7 @@ describe("createApplicationGateway authentication diagnostics", () => {
       current().testOptions.onRecoveryScopeChange?.();
       expect(payloads()).toEqual([B_EVENT.payload]);
       expect(gateway.eventLogRevision).toBe(1);
+      expect(gateway.pluginMemoryScope?.("workboard", "account-b")).toBe(replacement);
     });
 
     it.each(["replace", "record"] as const)(

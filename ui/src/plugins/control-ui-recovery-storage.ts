@@ -4,11 +4,6 @@ import { readOfflineStorageScope } from "../app/boot-record.ts";
 import type { ApplicationGateway } from "../app/gateway.ts";
 import { pluginRecoveryAccountPrefix } from "../app/plugin-recovery-storage.ts";
 
-const memoryScopes = new WeakMap<
-  ApplicationGateway,
-  Map<string, { identity: string; key: object }>
->();
-
 export function createPluginRecoveryStorage(
   gateway: ApplicationGateway,
   client: GatewayBrowserClient,
@@ -21,25 +16,6 @@ export function createPluginRecoveryStorage(
   }
   const revision = gateway.connectionRevision;
   const prefix = `${pluginRecoveryAccountPrefix(client.gatewayUrl, scope)}${JSON.stringify(pluginId)}:`;
-  const auth = gateway.snapshot.hello?.auth;
-  const identity = JSON.stringify([
-    prefix,
-    auth?.role,
-    auth?.scopes?.toSorted(),
-    auth?.roleAllowsAdmin,
-    auth?.profileActivityViewerId,
-    auth?.sessionCap,
-  ]);
-  let plugins = memoryScopes.get(gateway);
-  if (!plugins) {
-    plugins = new Map();
-    memoryScopes.set(gateway, plugins);
-  }
-  let memory = plugins.get(pluginId);
-  if (memory?.identity !== identity) {
-    memory = { identity, key: Object.freeze({}) };
-    plugins.set(pluginId, memory);
-  }
   const assertCurrent = () => {
     assertActivationCurrent();
     if (
@@ -57,7 +33,7 @@ export function createPluginRecoveryStorage(
   };
   return {
     version: 1,
-    memoryScope: memory.key,
+    memoryScope: gateway.pluginMemoryScope?.(pluginId, scope),
     assertCurrent,
     getItem: (key) => globalThis.sessionStorage.getItem(storageKey(key)),
     setItem: (key, value) => globalThis.sessionStorage.setItem(storageKey(key), value),

@@ -59,7 +59,7 @@ export function setCardDetails(state: WorkboardUiState, cardId: string | null) {
   inlineDiscardOpen.delete(state);
   state.detailCardId = cardId;
   state.detailTab = "overview";
-  state.detailCommentBody = (cardId && state.detailCommentDrafts.get(cardId)) ?? "";
+  state.detailCommentBody = (cardId && state.detailCommentDrafts.get(cardId)?.body) ?? "";
 }
 
 export function selectCardDetails(props: WorkboardProps, cardId: string | null) {
@@ -610,8 +610,9 @@ function CardDetailsContent(
                         ref={noteValue}
                         disabled={action().busy}
                         onInput={(event) => {
-                          state().detailCommentBody = event.currentTarget.value;
-                          state().detailCommentDrafts.set(card().id, state().detailCommentBody);
+                          const value = event.currentTarget.value;
+                          state().detailCommentBody = value;
+                          state().detailCommentDrafts.set(card().id, { body: value });
                           props.onRequestUpdate?.();
                         }}
                       />

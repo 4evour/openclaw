@@ -97,6 +97,7 @@ export type ApplicationGateway = {
   readonly requestPresence?: () => void;
   readonly connection: ApplicationGatewayConnection;
   readonly connectionRevision: number;
+  pluginMemoryScope?: (pluginId: string, account: string) => object | undefined;
   readonly eventLog: readonly EventLogEntry[];
   readonly eventLogRevision: number;
   connect: (connection?: ApplicationGatewayConnectOptions) => void;

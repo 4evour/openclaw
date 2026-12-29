@@ -224,10 +224,6 @@ it.each(["account-a", "account-b"])(
     await vi.waitFor(() =>
       expect(runtime.selectedReplacement("workspace")?.key).toBe("review/custom"),
     );
-    const memoryScope = () =>
-      runtime.registrations("navigation")[0]?.host.recoveryStorage?.memoryScope;
-    const original = memoryScope();
-    expect(original).toBeDefined();
     runtime.selectReplacement("workspace", null);
     Object.assign(snapshot, { phase: "connecting", client: null });
     sync();
@@ -241,7 +237,6 @@ it.each(["account-a", "account-b"])(
     client.recoveryScopeReady = true;
     sync();
     await vi.waitFor(() => expect(runtime.registrations("navigation")).toHaveLength(1));
-    expect(memoryScope() === original).toBe(account === "account-a");
     expect(runtime.selectedReplacement("workspace")?.key).toBe(
       account === "account-a" ? undefined : "review/custom",
     );

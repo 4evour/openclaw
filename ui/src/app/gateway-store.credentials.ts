@@ -50,6 +50,9 @@ export function createGatewayCredentials(ownsWarmBoot: boolean) {
   let capturedOwner: BootRecordOwner | undefined;
   let liveOwner: BootRecordOwner | undefined;
   let hasReceivedHello = false;
+  let pluginAccess: string | undefined;
+  let pluginAccount: string | undefined;
+  const pluginKeys = new Map<string, object>();
   return {
     get hasWarmBoot() {
       return capturedOwner !== undefined;
@@ -79,7 +82,30 @@ export function createGatewayCredentials(ownsWarmBoot: boolean) {
         password: connection.password.trim() ? connection.password : undefined,
       };
     },
+    pluginMemoryScope(pluginId: string, account: string) {
+      if (!account || account !== pluginAccount) {
+        return undefined;
+      }
+      let key = pluginKeys.get(pluginId);
+      if (!key) {
+        key = Object.freeze({});
+        pluginKeys.set(pluginId, key);
+      }
+      return key;
+    },
     acceptHello(auth: GatewayHelloOk["auth"], token: string): void {
+      const access = JSON.stringify({
+        role: auth?.role,
+        scopes: auth?.scopes?.toSorted(),
+        admin: auth?.roleAllowsAdmin,
+        viewer: auth?.profileActivityViewerId,
+        cap: auth?.sessionCap,
+      });
+      if (pluginAccount !== auth?.recoveryScope || pluginAccess !== access) {
+        pluginKeys.clear();
+        pluginAccount = auth?.recoveryScope;
+        pluginAccess = access;
+      }
       if (!canOwnWarmBoot) {
         return;
       }
@@ -106,6 +132,8 @@ export function createGatewayCredentials(ownsWarmBoot: boolean) {
       retirePluginRecoveryStorage(gatewayUrl, recoveryScope);
     },
     retire(clearCaches: boolean): void {
+      pluginKeys.clear();
+      pluginAccount = undefined;
       const gatewayScope = scope;
       const owners = capturedOwner ? [capturedOwner] : [];
       if (liveOwner && !sameBootRecordOwner(capturedOwner, liveOwner)) {

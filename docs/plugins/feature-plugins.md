@@ -305,18 +305,12 @@ aborts while `signal` has not, which is the user pressing **Cancel**.
 | `subscribe`                  | Observe host snapshot changes, including the docked session key.                                              |
 | `ui`                         | Register, select, and invalidate plugin contributions.                                                        |
 
-**Recovery storage.** Use `host.recoveryStorage` for private retry drafts that
-must survive a view remount. It provides `getItem`, `setItem`, `removeItem`, and
-`assertCurrent`, and is absent or null until the Gateway resolves the authenticated
-owner. Include the agent and session identity in your key. Storage errors throw.
-Handles stop working when the account, connection, plugin activation, or view
-changes; acquire a new one and reauthorize the server resource before restoring
-private content. Do not fall back to an account-independent browser storage key.
-
-For drafts that should not survive a page reload, use the optional `memoryScope`
-object as a `WeakMap` key. It stays the same across reconnects to the same Gateway
-with the same account, plugin, and operator access. It does not grant access to a
-resource.
+**Recovery storage.** `host.recoveryStorage` is available only for a verified
+account. For in-memory drafts, use its optional `memoryScope` as a `WeakMap` key
+across reconnects. For tab-local drafts, use `getItem`, `setItem`, and `removeItem`.
+Include agent and session IDs. Errors throw. Check `assertCurrent` before use.
+Reacquire handles after account, connection, activation, or view changes and
+reauthorize resources before restoring content. Never use unscoped storage.
 
 **Messages.** `onEvent("session.message", listener)` receives complete messages,
 `custom` included ([roster bodies](/gateway/protocol/rpc-bootstrap-and-events#message-bodies-in-roster-events)),

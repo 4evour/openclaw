@@ -6,7 +6,11 @@ import { bindWorkboardHost } from "./host.ts";
 import { t } from "./i18n/index.ts";
 import { workboardBoardName } from "./lib/workboard/board-presentation.ts";
 import { createWorkboardCapability } from "./lib/workboard/capability.ts";
-import { WORKBOARD_CHANGED_EVENT, type WorkboardBoardSummary } from "./lib/workboard/types.ts";
+import {
+  WORKBOARD_CHANGED_EVENT,
+  type WorkboardBoardSummary,
+  type WorkboardUiState,
+} from "./lib/workboard/types.ts";
 import { createLazyWorkboardPage } from "./pages/workboard/lazy-page.ts";
 import { workboardPageTarget } from "./pages/workboard/page-target.ts";
 import { createWorkboardSessionAccessory } from "./session-accessory.tsx";
@@ -18,7 +22,7 @@ import "./styles/sessions-board.css";
 
 type NavigationBoard = Pick<WorkboardBoardSummary, "id" | "name" | "kind" | "icon" | "color">;
 
-const detailNotes = new WeakMap<object, Map<string, string>>();
+const detailNotes = new WeakMap<object, WorkboardUiState["detailCommentDrafts"]>();
 
 export default defineControlUiPlugin({
   id: "workboard",
@@ -27,8 +31,12 @@ export default defineControlUiPlugin({
     const workboard = createWorkboardCapability();
     const scope = host.recoveryStorage?.memoryScope;
     if (scope && host.connection.canRead && host.connection.canWrite) {
-      const drafts = new Map(detailNotes.get(scope));
-      workboard.state.detailCommentDrafts = drafts;
+      const drafts = workboard.state.detailCommentDrafts;
+      for (const [id, draft] of detailNotes.get(scope) ?? []) {
+        if (!draft.submitted) {
+          drafts.set(id, draft);
+        }
+      }
       detailNotes.set(scope, drafts);
     }
     let pendingDeletion: Promise<void> | undefined;

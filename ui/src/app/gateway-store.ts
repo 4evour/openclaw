@@ -680,6 +680,7 @@ export function createApplicationGateway(
   };
 
   const gateway: ApplicationGateway = {
+    pluginMemoryScope: credentials.pluginMemoryScope,
     get snapshot() {
       return snapshot;
     },
