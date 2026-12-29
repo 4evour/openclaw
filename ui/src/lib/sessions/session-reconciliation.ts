@@ -404,6 +404,7 @@ export function createSessionReconciliation(host: Host) {
   ): {
     eventInfo: SessionChangedEventInfo | null;
     reconciled: SessionChangedResult;
+    observedRow?: GatewaySessionRow;
     claimChanged?: boolean;
     notifyManaged?: () => void;
     notifyEvent?: (event: GatewayEventFrame) => void;
@@ -466,9 +467,7 @@ export function createSessionReconciliation(host: Host) {
       );
     const effectiveFilter = (filter: SessionArchivedFilter = "active") =>
       archivesSelectedSession ? "all" : filter;
-    let admittedDescriptorResult:
-      | Pick<SessionChangedResult, "applied" | "key" | "row" | "deletedKey">
-      | undefined;
+    let admittedDescriptorResult: Omit<SessionChangedResult, "result"> | undefined;
     let admittedRosterResult: Omit<SessionChangedResult, "result"> | undefined;
     const projection = roster.observations.prepareProjection();
     const projectEventFields = (
@@ -661,6 +660,7 @@ export function createSessionReconciliation(host: Host) {
     return {
       eventInfo,
       reconciled,
+      observedRow: admittedDescriptorResult?.admittedRow ?? reconciled.admittedRow,
       claimChanged,
       notifyManaged: staged.notify,
       notifyEvent,

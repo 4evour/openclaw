@@ -10,6 +10,7 @@ import { createGatewayConnectionLifecycle } from "../gateway-connection-lifecycl
 import { isSessionRunStateActive } from "../session-run-state.ts";
 import type { SessionCreateOutcome } from "./create.ts";
 import { deliverToSessionListener } from "./listener-delivery.ts";
+import { mapSessionResultRows } from "./reconcile.ts";
 import { captureBootRoster } from "./session-boot-roster.ts";
 import { createSessionBootSnapshot } from "./session-boot-snapshot.ts";
 import {
@@ -598,16 +599,41 @@ export function createSessionCapability(
     }
     const canApplySnapshot = roster.canApplyPrimarySnapshot(event.payload);
     const eventObservation = roster.captureEvent(event.payload);
-    const { eventInfo, reconciled, claimChanged, notifyManaged, notifyEvent } =
+    const { eventInfo, reconciled, observedRow, claimChanged, notifyManaged, notifyEvent } =
       reconcileChangedEvent(event.payload, eventObservation, roster.lastOptions().archivedFilter);
     if (eventObservation.scope && !connection.isCurrent(eventObservation.scope)) {
       return;
     }
+    const retained = presentation.result;
+    if (
+      reconnectListRevision !== null &&
+      retained &&
+      observedRow?.sessionId &&
+      eventInfo?.reason === "patch"
+    ) {
+      const target = roster.observations.identity(observedRow, eventInfo.agentId);
+      const result = mapSessionResultRows(retained, (row) => {
+        if (
+          !target ||
+          row.sessionId !== observedRow.sessionId ||
+          roster.observations.identity(row, presentation.agentId) !== target
+        ) {
+          return row;
+        }
+        const { label } = mutations.applyRow(observedRow, eventInfo.agentId);
+        return label === row.label ? row : roster.observations.copyRow(row, { label });
+      });
+      if (result !== retained) {
+        presentation = { ...presentation, result };
+      }
+    }
+    const presentationChanged = retained !== presentation.result;
     const status = eventInfo?.status;
     const runEnded = eventInfo?.hasActiveRun === false || (status != null && status !== "running");
     const isTerminalMessage = event.event === "session.message" && runEnded;
     const primarySnapshotApplied = reconciled.applied && canApplySnapshot;
     if (
+      presentationChanged ||
       claimChanged ||
       (eventInfo?.archived !== null && !isTerminalMessage) ||
       (!isTerminalMessage &&
@@ -616,7 +642,7 @@ export function createSessionCapability(
       primarySnapshotApplied
     ) {
       const result = decorateRows(reconciled.result);
-      if (claimChanged || result !== state.result) {
+      if (presentationChanged || claimChanged || result !== state.result) {
         publishReconciledState({ ...state, result });
       }
     }

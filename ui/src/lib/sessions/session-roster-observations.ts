@@ -425,6 +425,7 @@ export function createSessionRosterObservations(
         },
       };
     },
+    identity,
     inheritRow,
     mergeRow,
     currentRow,
