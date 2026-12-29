@@ -378,6 +378,7 @@ export function loadSessionWorkspace(
     workspace.pendingReveal &&
     !workspace.pendingReload &&
     workspace.list?.browser?.path === workspace.browserPath &&
+    workspace.errorOwner === workspace.list.browser &&
     !workspace.browserSearch
       ? workspace.list
       : null;
