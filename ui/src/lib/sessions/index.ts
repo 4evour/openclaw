@@ -599,32 +599,34 @@ export function createSessionCapability(
     }
     const canApplySnapshot = roster.canApplyPrimarySnapshot(event.payload);
     const eventObservation = roster.captureEvent(event.payload);
-    const { eventInfo, reconciled, observedRow, claimChanged, notifyManaged, notifyEvent } =
+    const { eventInfo, reconciled, observedTitle, claimChanged, notifyManaged, notifyEvent } =
       reconcileChangedEvent(event.payload, eventObservation, roster.lastOptions().archivedFilter);
     if (eventObservation.scope && !connection.isCurrent(eventObservation.scope)) {
       return;
     }
     const retained = presentation.result;
-    if (
-      reconnectListRevision !== null &&
-      retained &&
-      observedRow?.sessionId &&
-      eventInfo?.reason === "patch"
-    ) {
-      const target = roster.observations.identity(observedRow, eventInfo.agentId);
-      const result = mapSessionResultRows(retained, (row) => {
-        if (
-          !target ||
-          row.sessionId !== observedRow.sessionId ||
-          roster.observations.identity(row, presentation.agentId) !== target
-        ) {
-          return row;
+    if (reconnectListRevision !== null && retained && observedTitle && eventInfo) {
+      const { row, fields } = observedTitle;
+      const target = roster.observations.identity(row, eventInfo.agentId);
+      const held =
+        target &&
+        retained.sessions.find(
+          (candidate) =>
+            candidate.sessionId === row.sessionId &&
+            roster.observations.identity(candidate, presentation.agentId) === target,
+        );
+      if (held) {
+        const current = mutations.applyRow(row, eventInfo.agentId);
+        const titleFields = ["label", "displayName", "derivedTitle", "titlePending"] as const;
+        const changed = titleFields.filter(
+          (field) => Object.hasOwn(fields, field) && current[field] !== held[field],
+        );
+        if (changed.length) {
+          const title = Object.fromEntries(changed.map((field) => [field, current[field]]));
+          const updated = roster.observations.copyRow(held, title);
+          const result = mapSessionResultRows(retained, (item) => (item === held ? updated : item));
+          presentation = { ...presentation, result };
         }
-        const { label } = mutations.applyRow(observedRow, eventInfo.agentId);
-        return label === row.label ? row : roster.observations.copyRow(row, { label });
-      });
-      if (result !== retained) {
-        presentation = { ...presentation, result };
       }
     }
     const presentationChanged = retained !== presentation.result;

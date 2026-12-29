@@ -404,7 +404,7 @@ export function createSessionReconciliation(host: Host) {
   ): {
     eventInfo: SessionChangedEventInfo | null;
     reconciled: SessionChangedResult;
-    observedRow?: GatewaySessionRow;
+    observedTitle?: { row: GatewaySessionRow; fields: Record<string, unknown> };
     claimChanged?: boolean;
     notifyManaged?: () => void;
     notifyEvent?: (event: GatewayEventFrame) => void;
@@ -657,10 +657,11 @@ export function createSessionReconciliation(host: Host) {
     if (!eventIsCurrent()) {
       return staleEvent();
     }
+    const row = admittedDescriptorResult?.admittedRow ?? reconciled.admittedRow;
     return {
       eventInfo,
       reconciled,
-      observedRow: admittedDescriptorResult?.admittedRow ?? reconciled.admittedRow,
+      observedTitle: row && primary ? { row, fields: primary[2] } : undefined,
       claimChanged,
       notifyManaged: staged.notify,
       notifyEvent,
