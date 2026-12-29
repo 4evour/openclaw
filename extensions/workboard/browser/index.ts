@@ -18,11 +18,19 @@ import "./styles/sessions-board.css";
 
 type NavigationBoard = Pick<WorkboardBoardSummary, "id" | "name" | "kind" | "icon" | "color">;
 
+const detailNotes = new WeakMap<object, Map<string, string>>();
+
 export default defineControlUiPlugin({
   id: "workboard",
   activate(host) {
     const unbind = bindWorkboardHost(host, () => syncBoardNavigation(workboard.state.boards));
     const workboard = createWorkboardCapability();
+    const scope = host.recoveryStorage?.memoryScope;
+    if (scope && host.connection.canRead && host.connection.canWrite) {
+      const drafts = new Map(detailNotes.get(scope));
+      workboard.state.detailCommentDrafts = drafts;
+      detailNotes.set(scope, drafts);
+    }
     let pendingDeletion: Promise<void> | undefined;
     const navigation = new Map<
       string,

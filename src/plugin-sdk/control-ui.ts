@@ -20,6 +20,7 @@ export type ControlUiDisposer = () => void;
 
 export type ControlUiRecoveryStorageV1 = {
   readonly version: 1;
+  readonly memoryScope?: object;
   assertCurrent: () => void;
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
