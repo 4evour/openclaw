@@ -68,7 +68,9 @@ type CachedIndex = {
 };
 const indexes = new Map<string, CachedIndex>();
 const pendingBuilds = new Map<string, Promise<void>>();
-const MAX_INDEXES = 8;
+const MIN_INDEXES = 8;
+const MAX_INDEXES = 32;
+const MAX_INDEX_FILE_BYTES = 1024 * 1024 * 1024;
 
 function retire(identity: string): void {
   const cached = indexes.get(identity);
@@ -344,8 +346,17 @@ export async function prepareCliSessionHistoryReader(
           ),
         };
         indexes.set(identity, cached);
-        while (indexes.size > MAX_INDEXES) {
-          retire(indexes.keys().next().value!);
+        let fileBytes = 0;
+        for (const { index: held } of indexes.values()) {
+          fileBytes += held.fileBytes;
+        }
+        while (
+          indexes.size > MIN_INDEXES &&
+          (indexes.size > MAX_INDEXES || fileBytes > MAX_INDEX_FILE_BYTES)
+        ) {
+          const [oldest, { index: held }] = indexes.entries().next().value!;
+          fileBytes -= held.fileBytes;
+          retire(oldest);
         }
       } else {
         cached = { key, index, readWindow, displaySource, leafEventId, release: () => {} };
