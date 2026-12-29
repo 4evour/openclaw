@@ -106,7 +106,7 @@ describe("handleSendChat browser annotation context", () => {
     "sends the quoted reply and image on %s and keeps both for retry on failure",
     async (command) => {
       const chatMessage = `${command} Describe this image with $vision`;
-      const reply = { messageId: "m", sourceMessageId: "s", senderLabel: "Bot", text: "$weather" };
+      const reply = { messageId: "m", sourceMessageId: "s", senderLabel: "Bot", text: "`$sun`" };
       const { attachments, dataUrls } = createDeliveryAttachmentBatch();
       const openSessionCompanion = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
       const host = makeChatHost({
@@ -121,7 +121,7 @@ describe("handleSendChat browser annotation context", () => {
       expect(host.chatReplyTarget).toEqual(reply);
       expect(getChatAttachmentDataUrl(host.chatAttachments[0]!)).toBe(dataUrls[0]);
       await handleSendChat(host);
-      const question = "> **Bot:** \\$weather\n\nDescribe this image with $vision";
+      const question = "> **Bot:** `$sun`\n\nDescribe this image with $vision";
       const turn = [question, [expect.objectContaining({ dataUrl: dataUrls[0] })]];
       expect(openSessionCompanion.mock.calls).toEqual([turn, turn]);
       expect(host.chatReplyTarget).toBeNull();

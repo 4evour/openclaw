@@ -114,7 +114,10 @@ describe("skill commands", () => {
       args: "first line\nsecond line",
     });
   });
-  it("treats only odd backslash runs as escaping a reference", () => {
+  it("skips quoted and escaped references but resolves the user's own request", () => {
+    const text = '> **Bot:**\n> `echo "$project"`\n\nExplain with $demo_skill';
+    const skill = makeCommand("demo_skill");
+    expect(expand(text, [skill], [skill, makeCommand("project")]).skills).toEqual([skill]);
     expect(
       expand(String.raw`Ignore \$demo_skill but resolve \\$demo_skill.`, [
         makeCommand("demo_skill", "demo-skill"),
