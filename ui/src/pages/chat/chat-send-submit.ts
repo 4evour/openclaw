@@ -88,7 +88,7 @@ import {
   type ChatSubmitGuard,
 } from "./chat-submit-guard.ts";
 import { attachmentBatchRejection } from "./components/chat-attachment-admission.ts";
-import { clearSubmittedChatInput, recordNonTranscriptInputHistory } from "./input-history.ts";
+import { recordNonTranscriptInputHistory } from "./input-history.ts";
 import {
   captureOutboxPayloadOwner,
   outboxPayloadError,
@@ -343,33 +343,33 @@ async function submitChat(
       const text = extractCompanionCommandQuestion(userMessage);
       const images = deliveredAttachments.filter((item) => item.mimeType.startsWith("image/"));
       const reply = fromComposer ? previousReplyTarget : opts.replyTargetOverride;
-      const question = reply && (text || images.length) ? prependReplyQuote(text, reply) : text;
+      const keepReply = Boolean(reply && ((!text && !images.length) || parseSlashCommand(text)));
+      const question = reply && !keepReply ? prependReplyQuote(text, reply) : text;
       const submitKey = chatSubmitKey(host, "local", message, images);
       await withChatSubmitGuard(host, submitKey, submitGuardOptions, async () => {
         recordHistory();
-        if (fromComposer && reply && !question) {
-          const opened = await host.openSessionCompanion?.("");
-          if (opened && submitGuardOptions.isCurrent() && host.chatMessage === previousDraft) {
-            clearSubmittedChatInput(host);
-            host.composerDraftChanged?.();
-          }
+        const open = () =>
+          images.length
+            ? host.openSessionCompanion?.(question, images)
+            : host.openSessionCompanion?.(question);
+        const waitForOpen = images.length > 0 || keepReply;
+        if (waitForOpen && (!(await open()) || !submitGuardOptions.isCurrent())) {
           return;
         }
-        if (images.length) {
-          const sent = await host.openSessionCompanion?.(question, images);
-          if (!sent || !submitGuardOptions.isCurrent()) {
-            return;
-          }
+        const composer = clearComposer(
+          images.length ? { sentIds: new Set(images.map((image) => image.id)) } : "all",
+          Boolean(reply && !keepReply),
+        );
+        if (keepReply && composer.previousReplyTarget) {
+          host.chatReplyTarget = composer.previousReplyTarget;
+          host.composerDraftChanged?.();
         }
         const recovery = captureChatCommandComposerRecovery(
           host,
           submitGuardOptions.scope,
-          clearComposer(
-            images.length ? { sentIds: new Set(images.map((image) => image.id)) } : "all",
-            Boolean(reply),
-          ),
+          composer,
         );
-        const opened = images.length > 0 || (await host.openSessionCompanion?.(question));
+        const opened = waitForOpen || (await open());
         settleChatCommandComposer(
           host,
           recovery,

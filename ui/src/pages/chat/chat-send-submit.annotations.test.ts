@@ -131,7 +131,10 @@ describe("handleSendChat browser annotation context", () => {
     },
   );
 
-  it.each([["/side", ""]])(
+  it.each([
+    ["/side", ""],
+    ["/btw", "/status"],
+  ])(
     "opens %s %s without sending the selected reply or annotation context",
     async (command, question) => {
       const attachment = createBrowserAnnotationAttachment("companion", "Review the page");
