@@ -195,7 +195,10 @@ export function createApplicationGateway(
       notifyGatewayObservers(listeners, snapshot, "snapshot", (current) => current === snapshot);
     }
   };
-  const setConnectionSnapshot = (patch: Partial<ApplicationGatewaySnapshot>) =>
+  const setConnectionSnapshot = (patch: Partial<ApplicationGatewaySnapshot>) => {
+    if (patch.accessLost) {
+      credentials.retirePluginMemory();
+    }
     setSnapshot({
       hello: null,
       pluginCapabilities: null,
@@ -206,6 +209,7 @@ export function createApplicationGateway(
       ...CLEARED_CONNECT_FAILURE,
       ...patch,
     });
+  };
   const deferredIntents = createGatewayDeferredIntents({
     snapshot: () => snapshot,
     connectionRevision: () => connectionRevision,

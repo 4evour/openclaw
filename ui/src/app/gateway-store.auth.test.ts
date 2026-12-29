@@ -450,6 +450,12 @@ describe("createApplicationGateway authentication diagnostics", () => {
       expect(payloads()).toEqual([B_EVENT.payload]);
       expect(gateway.eventLogRevision).toBe(1);
       expect(gateway.pluginMemoryScope?.("workboard", "account-b")).toBe(replacement);
+      current().testOptions.onClose?.({ code: 1008, reason: "role changed", willRetry: true });
+      expect(gateway.pluginMemoryScope?.("workboard", "account-b")).toBeUndefined();
+      accept(hello("account-b"));
+      const restored = gateway.pluginMemoryScope?.("workboard", "account-b");
+      expect(restored).toBeDefined();
+      expect(restored).not.toBe(replacement);
     });
 
     it.each(["replace", "record"] as const)(

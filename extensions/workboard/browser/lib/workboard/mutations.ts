@@ -133,15 +133,10 @@ export async function addWorkboardCardComment(
       if (draft?.body === submittedDraft) {
         draft.submission = "sending";
       }
-      let payload: unknown;
-      try {
-        payload = await client.request("workboard.cards.comment", { id: cardId, body });
-      } catch (error) {
-        if (draft && isGatewayRequestError(error)) {
-          delete draft.submission;
-        }
-        throw error;
-      }
+      const payload = await client.request("workboard.cards.comment", {
+        id: cardId,
+        body,
+      });
       const current = normalizeCardPayload(payload);
       replaceCard(state, current);
       if (state.editingCardId === cardId && state.editingCardBase?.id === cardId) {

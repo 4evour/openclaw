@@ -53,7 +53,12 @@ export function createGatewayCredentials(ownsWarmBoot: boolean) {
   let pluginAccess: string | undefined;
   let pluginAccount: string | undefined;
   const pluginKeys = new Map<string, object>();
+  const retirePluginMemory = () => {
+    pluginKeys.clear();
+    pluginAccount = undefined;
+  };
   return {
+    retirePluginMemory,
     get hasWarmBoot() {
       return capturedOwner !== undefined;
     },
@@ -132,8 +137,7 @@ export function createGatewayCredentials(ownsWarmBoot: boolean) {
       retirePluginRecoveryStorage(gatewayUrl, recoveryScope);
     },
     retire(clearCaches: boolean): void {
-      pluginKeys.clear();
-      pluginAccount = undefined;
+      retirePluginMemory();
       const gatewayScope = scope;
       const owners = capturedOwner ? [capturedOwner] : [];
       if (liveOwner && !sameBootRecordOwner(capturedOwner, liveOwner)) {
