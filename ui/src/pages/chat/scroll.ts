@@ -223,11 +223,19 @@ function updateChatScrollPosition(
   const delta = scrollTop - host.chatLastScrollTop;
   host.chatLastScrollTop = scrollTop;
   host.chatLastScrollHeight = container.scrollHeight;
-  const isUserScrollUp = takeover !== undefined || (delta < 0 && !host.chatIsMaintenanceScroll?.());
+  const maintenance = host.chatIsMaintenanceScroll?.();
+  const isUserScrollUp = takeover !== undefined || (delta < 0 && !maintenance);
   const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-  if ((host.chatIsProgrammaticScroll?.() || host.chatIsMaintenanceScroll?.()) && !isUserScrollUp) {
+  if ((host.chatIsProgrammaticScroll?.() || maintenance) && !isUserScrollUp) {
     if (distanceFromBottom <= CHAT_TRANSCRIPT_END_THRESHOLD_PX) {
       host.chatNewMessagesBelow = false;
+    } else if (
+      maintenance &&
+      host.chatFollowLocked &&
+      host.chatReadingHistory &&
+      !host.chatIsTranscriptFiltered?.()
+    ) {
+      host.chatNewMessagesBelow = true;
     }
     return;
   }
