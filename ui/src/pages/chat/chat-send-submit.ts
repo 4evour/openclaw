@@ -347,7 +347,7 @@ async function submitChat(
         reply && ((!text && !images.length) || !acceptsChatAmbientContext(text)),
       );
       const quote = reply && !keepReply ? prependReplyQuote("", reply) : "";
-      if (/(?<!\\)(?:\\\\)*\$[\w:-]*[a-z]/u.test(quote)) {
+      if (/(?<!\\)(?:\\\\)*\$[\w:-]*[a-z]/u.test(quote.normalize("NFC"))) {
         showToast({ severity: "error", message: t("chat.composer.sideChatQuotedSkill") });
         return undefined;
       }

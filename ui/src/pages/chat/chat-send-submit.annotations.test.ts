@@ -106,20 +106,21 @@ describe("handleSendChat browser annotation context", () => {
     "sends the quoted reply and image on %s and keeps both for retry on failure",
     async (command) => {
       const chatMessage = `${command} Describe this image with $vision`;
+      const ambiguous = command === "/btw" ? "`$weather`" : "$\u212Aelvin";
       const reply = { messageId: "m", sourceMessageId: "s", senderLabel: "Bot", text: "$10" };
       const { attachments, dataUrls } = createDeliveryAttachmentBatch();
       const openSessionCompanion = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
       const host = makeChatHost({
         requestHandlers: {},
         chatMessage,
-        chatReplyTarget: { ...reply, text: "`$weather`" },
+        chatReplyTarget: { ...reply, text: ambiguous },
         chatAttachments: [attachments[0]!],
         openSessionCompanion,
       });
       await handleSendChat(host);
       expect(openSessionCompanion).not.toHaveBeenCalled();
       expect(host.chatMessage).toBe(chatMessage);
-      expect(host.chatReplyTarget?.text).toBe("`$weather`");
+      expect(host.chatReplyTarget?.text).toBe(ambiguous);
       host.chatReplyTarget = reply;
       await handleSendChat(host);
       expect(host.chatMessage).toBe(chatMessage);
