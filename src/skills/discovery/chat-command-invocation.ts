@@ -88,11 +88,10 @@ function isEscapedReference(text: string, index: number): boolean {
 }
 
 function* skillReferenceNames(text: string): IterableIterator<string> {
-  const input = text.replace(/^> \*\*[^\n]*?:\*\*[^\n]*(?:\n> [^\n]*)*/u, "");
-  for (const match of input.matchAll(/\$([-a-zA-Z0-9_:]+)/gu)) {
+  for (const match of text.matchAll(/\$([-a-zA-Z0-9_:]+)/gu)) {
     const name = match[1]?.replace(/:+$/gu, "");
     const index = match.index;
-    if (name && index !== undefined && !isEscapedReference(input, index) && /[a-z]/u.test(name)) {
+    if (name && index !== undefined && !isEscapedReference(text, index) && /[a-z]/u.test(name)) {
       yield name;
     }
   }

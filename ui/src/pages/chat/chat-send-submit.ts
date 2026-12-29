@@ -346,7 +346,12 @@ async function submitChat(
       const keepReply = Boolean(
         reply && ((!text && !images.length) || !acceptsChatAmbientContext(text)),
       );
-      const question = reply && !keepReply ? prependReplyQuote(text, reply) : text;
+      const quote = reply && !keepReply ? prependReplyQuote("", reply) : "";
+      if (/(?<!\\)(?:\\\\)*\$[\w:-]*[a-z]/u.test(quote)) {
+        showToast({ severity: "error", message: t("chat.composer.sideChatQuotedSkill") });
+        return undefined;
+      }
+      const question = quote + text;
       const submitKey = chatSubmitKey(host, "local", message, images);
       await withChatSubmitGuard(host, submitKey, submitGuardOptions, async () => {
         recordHistory();
