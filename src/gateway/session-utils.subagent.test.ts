@@ -342,12 +342,12 @@ describe("session list subagent metadata", () => {
     });
   });
 
-  test("keeps follow-up turn timing instead of the finished spawn run", async () => {
+  test("keeps follow-up status and timing instead of the failed spawn run", async () => {
     const now = Date.now();
     const childSessionKey = "agent:main:subagent:follow-up";
     await registerRun("run-spawn", childSessionKey, now - 60_000, now - 59_000, {
       endedAt: now - 55_787,
-      outcome: { status: "ok" },
+      outcome: { status: "error" },
     });
     const list = (entry: Partial<SessionEntry>) =>
       listSubagentSessions({
@@ -356,9 +356,11 @@ describe("session list subagent metadata", () => {
 
     for (const fields of [
       { endedAt: undefined, runtimeMs: undefined },
+      { endedAt: now - 1_000, runtimeMs: 29_000 },
       { endedAt: now - 1_000, runtimeMs: 29_000, status: "done" as const },
     ]) {
       const row = await list({ startedAt: now - 30_000, ...fields });
+      expect(row?.status).toBe(fields.status);
       expect([row?.startedAt, row?.endedAt, row?.runtimeMs]).toEqual([
         now - 30_000,
         fields.endedAt,

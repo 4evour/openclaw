@@ -187,7 +187,7 @@ export function projectGatewaySessionRunState(params: {
     runtimeMs: entry?.runtimeMs,
   };
   if (subagent) {
-    const { endedAt, status: subagentStatus } = subagent;
+    const { endedAt } = subagent;
     fields.subagentRunState = liveSubagentRunActive
       ? "active"
       : subagent.paused
@@ -197,21 +197,19 @@ export function projectGatewaySessionRunState(params: {
             typeof fields.endedAt === "number"
           ? "historical"
           : "interrupted";
-    fields.status = liveSubagentRunActive
-      ? subagentStatus
-      : (fields.status ?? (typeof endedAt === "number" ? subagentStatus : undefined));
-    const fallbackEndedAt =
-      typeof fields.startedAt === "number" &&
+    const fallbackRun =
       typeof endedAt === "number" &&
-      fields.startedAt > endedAt
-        ? undefined
-        : endedAt;
+      (typeof fields.startedAt !== "number" || fields.startedAt <= endedAt)
+        ? subagent
+        : undefined;
+    fields.status = liveSubagentRunActive
+      ? subagent.status
+      : (fields.status ?? fallbackRun?.status);
     fields.startedAt = (liveSubagentRunActive ? undefined : fields.startedAt) ?? subagent.startedAt;
-    fields.endedAt = liveSubagentRunActive ? endedAt : (fields.endedAt ?? fallbackEndedAt);
+    fields.endedAt = liveSubagentRunActive ? endedAt : (fields.endedAt ?? fallbackRun?.endedAt);
     fields.runtimeMs = liveSubagentRunActive
       ? subagent.runtimeMs
-      : (fields.runtimeMs ??
-        (typeof fallbackEndedAt === "number" ? subagent.runtimeMs : undefined));
+      : (fields.runtimeMs ?? fallbackRun?.runtimeMs);
   }
   const value = { directActive, subagent, fields };
   if (params.cache) {
