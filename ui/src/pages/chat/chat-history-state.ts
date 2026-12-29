@@ -77,7 +77,7 @@ type ChatHistoryLoadState =
   | {
       phase: "committed";
       recoveryScope?: GatewayBrowserClient["recoveryScope"];
-      resumeTail?: { current: () => boolean; gap?: PendingGap };
+      resumeTail?: { current: () => boolean; gap?: PendingGap; selected?: Array<() => void> };
       sessions: ChatHistorySessions;
       client: GatewayBrowserClient;
       connectionEpoch: number;
@@ -91,6 +91,7 @@ type ChatHistoryLoadState =
       phase: "failed";
       message: string;
       retryable: boolean;
+      resumeEntries?: boolean;
       outcome: ReturnType<typeof classifyControlUiErrorOutcome>;
     } & ChatHistoryLoadRequest);
 
@@ -269,8 +270,9 @@ export function retireChatHistoryRead(state: ChatState, resume = false): void {
   const requests = chatHistoryRequests(state);
   const read = requests.historyRead;
   const load = requests.historyLoad;
-  if (!resume && load.phase === "committed") {
-    delete load.resumeTail;
+  const accepted = requests.acceptedHistory;
+  if (!resume && accepted) {
+    delete accepted.resumeTail;
   }
   if (!read && (resume || !isChatHistoryLoading(load))) {
     return;
@@ -282,18 +284,21 @@ export function retireChatHistoryRead(state: ChatState, resume = false): void {
     delete view.ownCancellationRuns;
   }
   const version = ++requests.historyVersion;
-  if (resume && load.phase === "committed" && read) {
+  const selected = load.phase === "failed" && !load.retryable && load.resumeEntries;
+  if (resume && read && accepted && (load === accepted || selected)) {
     const leaf = state.chatDisplayedLeafEntryId;
-    load.resumeTail = {
+    accepted.resumeTail = {
+      selected: selected ? [] : undefined,
       gap: pendingHistoryGaps.get(read.signal),
       current: () =>
         requests.historyVersion === version &&
         requests.historyLoad === load &&
+        requests.acceptedHistory === accepted &&
         state.connected &&
-        matchesChatSendTarget(state, load) &&
+        matchesChatSendTarget(state, accepted) &&
         state.chatDisplayedLeafEntryId === leaf &&
-        !load.client.offlineRecoveryRetired &&
-        load.recoveryScope === load.client.recoveryScope,
+        !accepted.client.offlineRecoveryRetired &&
+        accepted.recoveryScope === accepted.client.recoveryScope,
     };
   }
   if (!resume && isChatHistoryLoading(load)) {

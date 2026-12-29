@@ -245,10 +245,18 @@ export function resumePendingChatHistoryLoad(
   startup = false,
 ): Promise<ObservedChatHistoryResult | undefined> | undefined {
   const load = getChatHistoryLoadState(state);
-  if (load.phase === "committed" && load.resumeTail) {
-    const { current, gap } = load.resumeTail;
-    delete load.resumeTail;
-    if (current() && !chatHistoryRequests(state).historyRead) {
+  const requests = chatHistoryRequests(state);
+  const accepted = requests.acceptedHistory;
+  if (accepted?.resumeTail) {
+    const { current, gap, selected } = accepted.resumeTail;
+    delete accepted.resumeTail;
+    if (current() && !requests.historyRead) {
+      if (selected) {
+        for (const retry of selected) {
+          retry();
+        }
+        return undefined;
+      }
       return restoreHistoryTail(state, current, undefined, gap?.());
     }
   }

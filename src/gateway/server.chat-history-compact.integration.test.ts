@@ -304,11 +304,33 @@ test("bounds only the opted-in browser subscription and pages back complete rows
     }
     const { page: clipped } = await subscribe(request);
     assert(typeof clipped.deltaCursor === "string");
+    if (row.role === "user") {
+      const prompt = Promise.withResolvers<void>();
+      ui.request.mockClear().mockImplementationOnce(async (method, params) => {
+        await prompt.promise;
+        return read(method, params);
+      });
+      try {
+        await hydrate({ ...clipped, windowReset: true });
+        await vi.waitFor(() => {
+          expect(ui.request).toHaveBeenCalledTimes(2);
+          expect(ui.chatMessages.slice(-3, -1)).toEqual(parts);
+        });
+        expect(ui.chatMessages.slice(-1)).toMatchObject(clipped.messages.slice(-1));
+      } finally {
+        prompt.resolve();
+      }
+      await vi.waitFor(() =>
+        expect(ui.chatMessages.slice(-3)).toEqual(ordinary.messages.slice(-3)),
+      );
+    }
     const stalled = Promise.withResolvers<unknown>();
     ui.request.mockClear().mockImplementationOnce(read).mockReturnValueOnce(stalled.promise);
     await hydrate({ ...clipped, windowReset: true });
-    await vi.waitFor(() => expect(ui.request).toHaveBeenCalledTimes(2));
-    restored();
+    await vi.waitFor(() => {
+      expect(ui.request).toHaveBeenCalledTimes(2);
+      restored();
+    });
     expect(ui.chatMessages).not.toContainEqual(parts[0]);
     retireChatHistoryRead(ui, true);
     await resumePendingChatHistoryLoad(ui);

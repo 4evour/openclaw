@@ -133,9 +133,6 @@ it.each([
       pane.presented = false;
       expect.soft(signal?.aborted).toBe(true);
       pane.presented = true;
-      if (failedRefresh) {
-        retry();
-      }
       await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(count + 1));
       expect(pane.transcriptReady).toBe(true);
       expect.soft(pane.deferredSessionHydration).toBeNull();

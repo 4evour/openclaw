@@ -506,7 +506,15 @@ export async function recoverTailEntries(
   current: () => boolean,
   signal: AbortSignal,
   rows = state.chatMessages.filter(pendingTailEntry),
-) {
+): Promise<void> {
+  const afterAnswer = rows.findLastIndex((row) => asNullableRecord(row)?.role === "assistant") + 1;
+  if (afterAnswer > 0 && afterAnswer < rows.length) {
+    await Promise.allSettled([
+      recoverTailEntries(state, current, signal, rows.slice(afterAnswer)),
+      recoverTailEntries(state, current, signal, rows.slice(0, afterAnswer)),
+    ]);
+    return;
+  }
   const { currentSessionId: sessionId, chatDisplayedLeafEntryId: leaf } = state;
   const { client, sessionKey: key, agentId, ownsChat } = captureOlderHistoryWindow(state, null);
   if (!client || !sessionId) {
@@ -543,9 +551,9 @@ export async function recoverTailEntries(
           const { read, release } = acquireHistoryRead(requests);
           const live = () => !read.signal.aborted && ownsChat();
           const restoreRetry = () => {
-            const load = requests.historyLoad;
-            if (load.phase !== "committed" || !load.resumeTail) {
-              replace(pending, [failed]);
+            const resume = requests.acceptedHistory?.resumeTail;
+            if ((!resume || resume.selected) && replace(pending, [failed])) {
+              resume?.selected?.push(onRetryFullMessage);
             }
           };
           const stopAbort = listen(read.signal, "abort", restoreRetry, { once: true });

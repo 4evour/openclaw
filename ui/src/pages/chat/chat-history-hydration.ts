@@ -1026,6 +1026,7 @@ export async function hydrateChatHistory(
       sessionKey,
       requestAgentId,
       startup,
+      resumeEntries: !startup && !requiredReset && !isChatHistoryDenied(err),
       message: missingReadScope
         ? formatMissingOperatorReadScopeMessage("session history")
         : formatChatHistoryLoadError(err),
