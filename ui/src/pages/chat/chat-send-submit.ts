@@ -344,7 +344,7 @@ async function submitChat(
       const images = deliveredAttachments.filter((item) => item.mimeType.startsWith("image/"));
       const reply = fromComposer ? previousReplyTarget : opts.replyTargetOverride;
       const question = reply && (text || images.length) ? prependReplyQuote(text, reply) : text;
-      const submitKey = chatSubmitKey(host, "local", question, images);
+      const submitKey = chatSubmitKey(host, "local", message, images);
       await withChatSubmitGuard(host, submitKey, submitGuardOptions, async () => {
         recordHistory();
         if (fromComposer && reply && !question) {
