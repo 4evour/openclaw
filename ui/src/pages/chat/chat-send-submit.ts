@@ -343,7 +343,9 @@ async function submitChat(
       const text = extractCompanionCommandQuestion(userMessage);
       const images = deliveredAttachments.filter((item) => item.mimeType.startsWith("image/"));
       const reply = fromComposer ? previousReplyTarget : opts.replyTargetOverride;
-      const keepReply = Boolean(reply && ((!text && !images.length) || parseSlashCommand(text)));
+      const keepReply = Boolean(
+        reply && ((!text && !images.length) || !acceptsChatAmbientContext(text)),
+      );
       const question = reply && !keepReply ? prependReplyQuote(text, reply) : text;
       const submitKey = chatSubmitKey(host, "local", message, images);
       await withChatSubmitGuard(host, submitKey, submitGuardOptions, async () => {

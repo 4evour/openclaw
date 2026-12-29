@@ -134,6 +134,7 @@ describe("handleSendChat browser annotation context", () => {
   it.each([
     ["/side", ""],
     ["/btw", "/status"],
+    ["/side", "/stop!!!"],
   ])(
     "opens %s %s without sending the selected reply or annotation context",
     async (command, question) => {
