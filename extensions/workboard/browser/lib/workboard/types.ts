@@ -114,7 +114,7 @@ export type WorkboardUiState = {
   detailCardId: string | null;
   detailTab: "overview" | "activity" | "session" | "details";
   detailCommentBody: string;
-  detailCommentDrafts: Map<string, { body: string; submitted?: boolean }>;
+  detailCommentDrafts: Map<string, { body: string; submission?: "sending" | "unconfirmed" }>;
   pendingArchives: Map<string, boolean>;
   busyCardIds: Set<string>;
   selectedCardIds: Set<string>;

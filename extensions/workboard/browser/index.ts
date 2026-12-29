@@ -33,9 +33,7 @@ export default defineControlUiPlugin({
     if (scope && host.connection.canRead && host.connection.canWrite) {
       const drafts = workboard.state.detailCommentDrafts;
       for (const [id, draft] of detailNotes.get(scope) ?? []) {
-        if (!draft.submitted) {
-          drafts.set(id, draft);
-        }
+        drafts.set(id, draft.submission ? { body: draft.body, submission: "unconfirmed" } : draft);
       }
       detailNotes.set(scope, drafts);
     }

@@ -131,14 +131,14 @@ export async function addWorkboardCardComment(
       const draft =
         draftField === "detailCommentBody" ? state.detailCommentDrafts.get(cardId) : null;
       if (draft?.body === submittedDraft) {
-        draft.submitted = true;
+        draft.submission = "sending";
       }
       let payload: unknown;
       try {
         payload = await client.request("workboard.cards.comment", { id: cardId, body });
       } catch (error) {
         if (draft && isGatewayRequestError(error)) {
-          draft.submitted = false;
+          delete draft.submission;
         }
         throw error;
       }
@@ -149,7 +149,7 @@ export async function addWorkboardCardComment(
       }
       const draftCardId =
         draftField === "draftCommentBody" ? state.editingCardId : state.detailCardId;
-      if (draft?.submitted && state.detailCommentDrafts.get(cardId) === draft) {
+      if (draft?.submission === "sending" && state.detailCommentDrafts.get(cardId) === draft) {
         state.detailCommentDrafts.delete(cardId);
       }
       if (draftCardId === cardId && state[draftField] === submittedDraft) {
