@@ -396,7 +396,7 @@ Open Side chat with **Panels**, Shift-Command-S (Apple), or Ctrl-Shift-S. `/btw`
 
 If a quote triggers a skill warning, choose **Cancel reply** and resend. The main chat keeps unsent drafts and rejected images. If Side chat opens but rejects your text, edit the draft there.
 
-**Show context** displays the copied conversation through the last completed reply. [Compacted or reset messages](/reference/session-management-compaction/schema#forks) usually stay in the original chat, which keeps its draft and excludes the side exchange.
+**Show context** displays the copy, which ends at the last completed reply only when the main chat is busy. [Compacted or reset messages](/reference/session-management-compaction/schema#forks) usually stay in the original chat, which keeps its draft and excludes the side exchange.
 
 Sent side chats stay in the sidebar. Empty ones from wide, non-incognito chats start on first send.
 
