@@ -1,11 +1,15 @@
 /* @vitest-environment jsdom */
 
 import { afterEach, expect, it, vi } from "vitest";
+import { sessionsResult } from "../../lib/sessions/session-capability.test-support.ts";
+import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
+import { invalidateChatBranches, loadChatBranches } from "./chat-history-branches.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
 import { chatHistoryRequests } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import {
   createNativeShowEarlierPane,
+  createTestChatPane,
   nativeHistoryMessage,
   nativeHistorySeq,
 } from "./chat-pane-history.test-support.ts";
@@ -44,6 +48,47 @@ function setup() {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("keeps Details and branches available during a resumed saved message read", async () => {
+  const transcriptPosition = { source: "history", rawSeq: 1 };
+  const entry = { id: "entry-1", seq: 1, transcriptPosition };
+  const saved = { ...nativeHistoryMessage(1), __openclaw: entry };
+  const clipped = {
+    ...nativeHistoryMessage(1, "Preview"),
+    __openclaw: { ...entry, truncated: true, reason: "oversized" },
+  };
+  const pending = Promise.withResolvers<ChatHistoryResult>();
+  const lookup = vi.fn(() => pending.promise);
+  const client = createTestGatewayClient((method) => {
+    if (method === "chat.startup") {
+      return { sessionId: "current", messages: [clipped], boundedTail: true };
+    }
+    if (method === "models.list") {
+      return { models: [] };
+    }
+    if (method === "sessions.list") {
+      return sessionsResult([]);
+    }
+    return method === "chat.history" ? lookup() : {};
+  });
+  const { pane, state } = createTestChatPane({ client });
+  try {
+    await loadChatHistory(state, { startup: true, deferBranches: true });
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    await loadChatBranches(state);
+    expect(state.sessions.listBranches).toHaveBeenCalledOnce();
+    invalidateChatBranches(state);
+    pane.presented = false;
+    pane.presented = true;
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+    expect(pane.transcriptReady).toBe(true);
+    expect.soft(pane.deferredSessionHydration).toBeNull();
+    expect.soft(state.sessions.listBranches).toHaveBeenCalledTimes(2);
+  } finally {
+    pending.resolve({ sessionId: "current", messages: [saved] });
+  }
+  await vi.waitFor(() => expect(state.chatMessages).toEqual([saved]));
 });
 
 it.each(["wheel", "keyboard", "touch"] as const)("pages a bounded tail on %s", async (input) => {

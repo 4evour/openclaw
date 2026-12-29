@@ -138,7 +138,7 @@ export abstract class ChatPaneHistory extends ChatPaneSnapshotHydration {
       void syncSelectedSessionMessageSubscription(state, { force: true });
     }
     const resumed = state && resumePendingChatHistoryLoad(state);
-    if (state && resumed) {
+    if (state && resumed && load?.phase !== "committed") {
       this.deferSessionHydrationUntilTranscript(
         state.sessionKey,
         resumed.then(() => getChatHistoryLoadState(state).phase === "committed"),
