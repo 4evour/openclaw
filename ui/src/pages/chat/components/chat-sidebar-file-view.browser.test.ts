@@ -1,5 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { expectDefined } from "@openclaw/normalization-core";
+import MarkdownIt from "markdown-it";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { createDeferred } from "../../../../../test/helpers/promise.js";
@@ -29,6 +30,7 @@ function editableFile(
 
 type DetailPanel = HTMLElement & {
   content: FileSidebarContent;
+  filePresented: boolean;
   updateComplete: Promise<unknown>;
 };
 
@@ -260,6 +262,15 @@ describe("chat file editor", () => {
       await click(panel, "Preview");
       await expect.poll(() => preview().querySelector("h2")?.textContent).toBe("Final heading");
       expect(panel.content.content).toBe(source);
+
+      const parse = vi.spyOn(MarkdownIt.prototype, "parse");
+      onTestFinished(() => parse.mockRestore());
+      const next = "# Next report\n\n" + "Document body. ".repeat(4_500);
+      panel.content = file(next, { name: "next.md", path: "next.md" });
+      await expect.poll(() => preview().querySelector("h1")?.textContent).toBe("Next report");
+      panel.filePresented = false;
+      await panel.updateComplete;
+      expect(parse.mock.calls.filter(([text]) => text === next)).toHaveLength(1);
     },
   );
 
