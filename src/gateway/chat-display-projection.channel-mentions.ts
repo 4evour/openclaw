@@ -1,10 +1,12 @@
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/user-profile-constants.js";
 import { findMarkdownCodeSpans } from "../../packages/markdown-core/src/markdown-code-regions.js";
 import { decodeRequesterOrigin } from "../agents/requester-origin.js";
 import { getChannelPlugin } from "../channels/plugins/index.js";
 import type { ChannelDisplayMention } from "../channels/plugins/types.core.js";
 import { escapeHtml } from "../shared/html-escape.js";
 import { readCanonicalUserChannelIdentityProfileId } from "../state/user-channel-identity-operations.js";
+import { projectOwnerChannelDisplay } from "./owner-channel-display.js";
 import type { GatewayClient, GatewayRequestContext } from "./server-methods/types.js";
 
 const MAX_LINK_LOOKUPS = 20;
@@ -79,7 +81,11 @@ export function createChannelMentionProjector(
   sessionKey: string,
 ) {
   return {
-    project: async (messages: unknown[]): Promise<unknown[]> => {
+    project: async (input: unknown[]): Promise<unknown[]> => {
+      const messages =
+        client?.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID
+          ? await projectOwnerChannelDisplay(input)
+          : input;
       const reads = new Map<string, Promise<string | undefined>>();
       let profiles = new Map<string, string | undefined>();
       const names = new Map<string, string>();

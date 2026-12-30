@@ -6,6 +6,7 @@ import {
   GATEWAY_CLIENT_CAPS,
   hasGatewayClientCap,
 } from "../../packages/gateway-protocol/src/client-info.js";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/user-profile-constants.js";
 import {
   readTranscriptDisplayPosition,
   type TranscriptDisplayPosition,
@@ -24,6 +25,7 @@ import { isPendingAssistantError } from "./chat-display-projection.core.js";
 import { prepareForwardedMessageCronJobNameResolver } from "./chat-display-projection.cron.js";
 import { readPluginSteeringId } from "./chat-display-projection.history.js";
 import { projectChatDisplayMessage } from "./chat-display-projection.js";
+import { projectOwnerChannelDisplay, withOwnerChannelDisplay } from "./owner-channel-display.js";
 import type { GatewayBroadcastToConnIdsFn } from "./server-broadcast-types.js";
 import type {
   SessionEventSubscriberRegistry,
@@ -534,9 +536,9 @@ async function handleTranscriptUpdateBroadcast(
       publicationFailed = true;
     }
   }
-  const resolveCronJobName = await prepareForwardedMessageCronJobNameResolver(
-    message === undefined ? [] : [message],
-  );
+  const input = message === undefined ? [] : [message];
+  const resolveCronJobName = await prepareForwardedMessageCronJobNameResolver(input);
+  const ownerDisplay = (await projectOwnerChannelDisplay(input))[0] !== message;
   await withPreparedEventRow(
     projection,
     routingAgentId
@@ -646,7 +648,32 @@ async function handleTranscriptUpdateBroadcast(
             : undefined,
       };
       if (!historyReset && projected?.payload) {
-        params.broadcastToConnIds("session.message", projected.payload, connIds, broadcastOptions);
+        const owners = ownerDisplay
+          ? params
+              .resolveGatewayContext?.()
+              ?.getClientConnIds?.(
+                (client) =>
+                  client.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID &&
+                  client.connId !== undefined &&
+                  connIds.has(client.connId),
+              )
+          : undefined;
+        if (owners?.size) {
+          params.broadcastToConnIds(
+            "session.message",
+            { ...projected.payload, message: withOwnerChannelDisplay(projected.payload.message) },
+            owners,
+            broadcastOptions,
+          );
+        }
+        if (owners?.size !== connIds.size) {
+          params.broadcastToConnIds(
+            "session.message",
+            projected.payload,
+            owners?.size ? new Set([...connIds].filter((id) => !owners.has(id))) : connIds,
+            broadcastOptions,
+          );
+        }
         return;
       }
       if (

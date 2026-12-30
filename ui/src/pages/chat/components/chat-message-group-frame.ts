@@ -97,9 +97,15 @@ export function prepareMessageGroupFrame(
     normalizedRole === "user" && Boolean(opts.userId && group.sender) && !isOwnGroup;
   const forwardedSource = hasForwardedSource(group);
   const isForwarded = normalizedRole === "assistant" && forwardedSource;
-  const replyLine = opts.frameContent
+  const resolvedReply = opts.frameContent
     ? (opts.frameReplyLine ?? NO_REPLY_LINE)
     : resolveGroupReplyLine(group, opts.resolveReplyPreview);
+  const replyLine =
+    resolvedReply.sender?.displayProfileId &&
+    resolvedReply.sender.displayProfileId === opts.userId &&
+    !resolvedReply.text
+      ? NO_REPLY_LINE
+      : resolvedReply;
   const ownIdentity =
     group.sender?.identity ??
     (normalizedRole === "assistant"

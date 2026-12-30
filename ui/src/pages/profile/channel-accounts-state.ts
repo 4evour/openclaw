@@ -35,7 +35,6 @@ export class ChannelAccountsState {
     const available =
       snapshot.phase === "connected" &&
       Boolean(profileId) &&
-      profileId !== GATEWAY_OWNER_PROFILE_ID &&
       hasOperatorSelfReadAccess(snapshot.hello?.auth ?? null);
     if (
       this.client === snapshot.client &&
@@ -58,6 +57,9 @@ export class ChannelAccountsState {
       void this.load();
     }
     this.publish();
+  }
+  get displayOnly() {
+    return this.profileId === GATEWAY_OWNER_PROFILE_ID;
   }
   private clearPending() {
     clearTimeout(this.timer);

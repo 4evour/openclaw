@@ -17,6 +17,8 @@ import type {
   UserPreferenceError,
 } from "./user-preferences.types.js";
 
+export const OWNER_CHANNEL_DISPLAY_KEY = "chat.ownerChannelDisplay";
+
 function prepareEntries(
   entries: Record<string, unknown>,
   trustedProxyGitCoauthor = false,
@@ -74,9 +76,13 @@ export function prepareUserPreferenceUpdate(
   expectedEntries: Record<string, unknown> = {},
   options: {
     trustedProxyGitCoauthor?: true;
+    verifiedOwnerChannelDisplay?: true;
     organizationPolicy?: string | null;
   } = {},
 ): Result<PreparedUserPreferenceUpdate, UserPreferenceError> {
+  if (Object.hasOwn(entries, OWNER_CHANNEL_DISPLAY_KEY) && !options.verifiedOwnerChannelDisplay) {
+    return err({ code: "invalid-key", key: OWNER_CHANNEL_DISPLAY_KEY });
+  }
   if (Object.hasOwn(entries, CRON_FAILURE_DISMISSALS_KEY)) {
     return err({ code: "invalid-key", key: CRON_FAILURE_DISMISSALS_KEY });
   }

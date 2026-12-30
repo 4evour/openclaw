@@ -207,7 +207,7 @@ repeat unfinished requests.
 
 ## Channel identity links
 
-A channel identity link tells OpenClaw which person is behind a channel account. Display names, usernames, DM allowlists, and `session.identityLinks` never establish identity.
+A channel link identifies a person. Display names, usernames, DM allowlists, and `session.identityLinks` do not.
 
 These methods require `operator.admin`:
 
@@ -218,16 +218,9 @@ These methods require `operator.admin`:
 | `users.listChannelIdentities` | `profileId`             | `links` for that profile                                          |
 | `users.unlinkChannelIdentity` | `profileId`, `identity` | `removed`                                                         |
 
-Administrators can also create links by:
+Admins can also choose **Link to person** when [approving DM access](/channels/pairing#approve-from-the-control-ui), or **Set up my operator account** during [channel setup](/channels/pairing#set-up-an-owner-without-dm-pairing).
 
-- Approving a DM access request in **Settings → Channels → DM access requests**
-  with **Link to person** set to **This is me** or another person. See
-  [Approve from the Control UI](/channels/pairing#approve-from-the-control-ui).
-- Choosing **Set up my operator account** during Control UI channel setup while
-  signed in as an administrator. See
-  [Set up an owner without DM pairing](/channels/pairing#set-up-an-owner-without-dm-pairing).
-
-The `identity` object for a Discord user is:
+Discord `identity` example:
 
 ```json
 {
@@ -237,7 +230,7 @@ The `identity` object for a Discord user is:
 }
 ```
 
-Use the exact configured account ID and immutable sender ID. A link owned by another profile must be unlinked first. The shared **Owner** profile cannot receive links.
+Use the configured account ID and immutable sender ID. Unlink an existing profile first. **Shared Owner** cannot receive identity links.
 
 A linked person can:
 
@@ -253,7 +246,7 @@ Channel policies and command allowlists still apply. Linking does not merge peop
 
 ### Connect your own channel account
 
-A signed-in person can link their own account from **Profile → Channel accounts**, without an administrator.
+Open **Profile → Channel accounts**. Personal profiles can link without an administrator.
 
 1. Click **Connect** next to the channel account. The Gateway issues a single-use code, such as `ABCD-EFGH`.
 2. In a direct message to the bot on that account, send `link ABCD-EFGH` as the whole message. The hyphen and letter case are optional.
@@ -265,7 +258,7 @@ Click **Remove** to delete your own link.
 - Only direct messages redeem a code. A code posted in a group or channel is spent without linking anything.
 - The sender must already be admitted by the channel's access policy. With an open DM policy, anyone with the code can redeem it, so don't share it.
 - The channel must verify the sender's immutable native ID. A sender already linked to a profile is refused.
-- The shared **Owner** profile can't issue or redeem codes.
+- **Shared Owner** codes change only web chat appearance. Everyone using that profile sees matching messages as their own, including earlier ones from the same channel, account and sender. **Remove** restores the original attribution. Permissions never change.
 
 The `users.channelIdentity` method requires `operator.sessions.read` on your own profile and never accepts a target profile:
 

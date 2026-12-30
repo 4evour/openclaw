@@ -45,7 +45,11 @@ export function ChannelAccounts() {
       <SettingsRow
         setting="profile.channelAccounts"
         title={t("profilePage.channelAccounts.title")}
-        description={t("profilePage.channelAccounts.description")}
+        description={
+          view.read().displayOnly
+            ? t("profilePage.channelAccounts.ownerDescription")
+            : t("profilePage.channelAccounts.description")
+        }
         control={
           <Show when={!view.read().loading && accounts().length === 0}>
             <SettingsStatus kind="muted" label={t("profilePage.channelAccounts.none")} />
@@ -82,12 +86,17 @@ export function ChannelAccounts() {
                       >
                         {(code) => (
                           <span class="profile-channel-code">
-                            {t("profilePage.channelAccounts.sendCode", {
-                              expires: new Date(code().expiresAt).toLocaleTimeString([], {
-                                hour: "numeric",
-                                minute: "2-digit",
-                              }),
-                            })}
+                            {t(
+                              view.read().displayOnly
+                                ? "profilePage.channelAccounts.ownerCode"
+                                : "profilePage.channelAccounts.sendCode",
+                              {
+                                expires: new Date(code().expiresAt).toLocaleTimeString([], {
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                }),
+                              },
+                            )}
                             <code class="profile-channel-code__value">link {code().code}</code>
                           </span>
                         )}

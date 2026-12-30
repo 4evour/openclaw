@@ -501,8 +501,8 @@ export function ProfilePage(route: { routeData?: string | null }) {
                 />
                 <Show when={!isOwnerProfile()}>
                   <OpenClawIdIdentity />
-                  <ChannelAccounts />
                 </Show>
+                <ChannelAccounts />
                 <Show when={view().identityFeedback}>
                   <div class="settings-row identity-error" role="alert" data-settings-info>
                     <span class="settings-row__desc">{view().identityFeedback}</span>

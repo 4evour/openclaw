@@ -27,7 +27,7 @@ import {
   listCanonicalUserChannelIdentities,
 } from "../../state/user-channel-identity-operations.js";
 import { prepareUserProfileCatalog } from "../../state/user-profile-list.js";
-import { ensureProfileForEmail } from "../../state/user-profiles.js";
+import { ensureGatewayOwnerProfile, ensureProfileForEmail } from "../../state/user-profiles.js";
 import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
 import {
   createChannelTestPluginBase,
@@ -634,6 +634,22 @@ it("issues replaceable, rate-limited link codes only for the member's configured
   const target = { channelId: "discord", accountId: "default" };
   const code = async (client = alice, accountId = "default") =>
     await rpc(client, { action: "code", channelId: "discord", accountId });
+  const shared = ensureGatewayOwnerProfile("Owner");
+  const viewer = {
+    ...alice,
+    connId: shared.id,
+    authenticatedUserId: undefined,
+    authenticatedUserProfile: gatewayProfile(shared.id),
+  };
+  clients.add(viewer);
+  const [displayIssued, display] = await code(viewer);
+  expect(displayIssued).toBe(true);
+  expect(takeChannelLinkCode(`link ${display.code}`)).toEqual({
+    ...target,
+    profileId: shared.id,
+    displayOnly: true,
+  });
+  expect((await rpc(viewer, { action: "start", ...target, browserNonce: nonce }))[0]).toBe(false);
   const [ok, first] = await code();
   expect(ok).toBe(true);
   expect(first).toEqual({

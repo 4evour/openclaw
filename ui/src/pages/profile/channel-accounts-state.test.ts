@@ -67,11 +67,11 @@ it("lists every channel, shows an issued code until it expires, and clears it on
   expect(owner.accounts[0]?.senderIds).toEqual(["U0123456789"]);
 });
 
-it("does not load for the shared Owner profile", () => {
-  const request = vi.fn();
+it("loads display-only accounts for Shared Owner", async () => {
+  const request = vi.fn(async () => ({ status: "ready", accounts: [slack] }));
   const owner = setup(request, GATEWAY_OWNER_PROFILE_ID);
-  expect(owner.available).toBe(false);
-  expect(request).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(owner.accounts).toEqual([slack]));
+  expect(owner.displayOnly).toBe(true);
 });
 
 it("keeps a removal visible when an older status read finishes later", async () => {

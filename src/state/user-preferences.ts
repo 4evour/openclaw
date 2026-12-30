@@ -100,6 +100,7 @@ export async function setCanonicalUserPreferences(
     expectedEntries?: Record<string, unknown>;
     cronFailure?: PreparedUserPreferenceUpdate["cronFailure"];
     trustedProxyGitCoauthor?: true;
+    verifiedOwnerChannelDisplay?: true;
     organizationPolicy?: string | null;
   } = {},
 ): Promise<

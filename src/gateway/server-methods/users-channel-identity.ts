@@ -22,6 +22,7 @@ import {
 import { cancelChannelLinkCode, issueChannelLinkCode } from "../channel-link-codes.js";
 import { readChannelNotificationUnreachableReason } from "../channel-notification-reachability.js";
 import { resolveLinkedRoleDmAccess } from "../channel-operator-authority.js";
+import { readOwnerChannelDisplay, updateOwnerChannelDisplay } from "../owner-channel-display.js";
 import { createProviderBrowserAuthSession } from "../provider-browser-auth.js";
 import { preparePersonalProfileAction } from "./personal-profile-authorization.js";
 import type { GatewayRequestHandlers } from "./types.js";
@@ -47,15 +48,23 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
     async (options) => {
       try {
         const action = await preparePersonalProfileAction(options, "operator.sessions.read");
-        if (action.owner === GATEWAY_OWNER_PROFILE_ID) {
+        const { params, context, client } = options;
+        const displayOnly = action.owner === GATEWAY_OWNER_PROFILE_ID;
+        if (
+          displayOnly &&
+          params.action !== "status" &&
+          params.action !== "code" &&
+          params.action !== "disconnect"
+        ) {
           throw new Error("Sign in with your own profile to link a channel account.");
         }
-        const { params, context, client } = options;
         const resolveChannelPlugin = (channelId: string) =>
           resolveChannelPluginRegistration(channelId, {
             loadedOnly: resolveChannelConfigRecord(context.getRuntimeConfig(), channelId) === null,
           })?.plugin;
-        const links = await listCanonicalUserChannelIdentities(action.owner);
+        const links = displayOnly
+          ? (await readOwnerChannelDisplay()).map((identity) => ({ identity }))
+          : await listCanonicalUserChannelIdentities(action.owner);
         action.assertCurrent();
         if (params.action === "status") {
           const linksByChannel = new Map<string, Map<string, typeof links>>();
@@ -95,30 +104,35 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
               return await Promise.all(
                 [...ids].map(async (accountId) => {
                   const linked = byAccount?.get(accountId) ?? [];
-                  const unreachable = linked.flatMap(({ identity }) => {
-                    const reason = readChannelNotificationUnreachableReason(
-                      context.getRuntimeConfig(),
-                      identity,
-                    );
-                    return reason ? [{ senderId: identity.senderId, reason }] : [];
-                  });
+                  const unreachable = displayOnly
+                    ? []
+                    : linked.flatMap(({ identity }) => {
+                        const reason = readChannelNotificationUnreachableReason(
+                          context.getRuntimeConfig(),
+                          identity,
+                        );
+                        return reason ? [{ senderId: identity.senderId, reason }] : [];
+                      });
                   return {
                     channelId,
                     label: channelPlugin?.meta.label || channelId,
                     accountId,
-                    available: Boolean(
-                      await channelPlugin?.identityLink?.prepare(
-                        context.getRuntimeConfig(),
-                        accountId,
-                      ),
-                    ),
-                    senderIds: linked.map((link) => link.identity.senderId),
-                    roleDmAccess: linked[0]
-                      ? await resolveLinkedRoleDmAccess(
+                    available:
+                      !displayOnly &&
+                      Boolean(
+                        await channelPlugin?.identityLink?.prepare(
                           context.getRuntimeConfig(),
-                          linked[0].identity,
-                        )
-                      : undefined,
+                          accountId,
+                        ),
+                      ),
+                    senderIds: linked.map((link) => link.identity.senderId),
+                    roleDmAccess:
+                      !displayOnly && linked[0]
+                        ? await resolveLinkedRoleDmAccess(
+                            context.getRuntimeConfig(),
+                            linked[0].identity,
+                          )
+                        : undefined,
                     unreachable: unreachable.length > 0 ? unreachable : undefined,
                   };
                 }),
@@ -155,10 +169,14 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
         if (params.action === "disconnect") {
           cancel(key);
           cancelChannelLinkCode({ profileId: action.owner, channelId, accountId });
-          for (const link of linked) {
-            await changeCanonicalUserChannelIdentity("unlink", action.owner, link.identity, {
-              assertCurrent: action.assertCurrent,
-            });
+          if (displayOnly) {
+            await updateOwnerChannelDisplay({ channelId, accountId }, null, action.assertCurrent);
+          } else {
+            for (const link of linked) {
+              await changeCanonicalUserChannelIdentity("unlink", action.owner, link.identity, {
+                assertCurrent: action.assertCurrent,
+              });
+            }
           }
           options.respond(true, { status: "ready" } satisfies UsersChannelIdentityResult);
           return;
@@ -170,7 +188,12 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
           if (!plugin?.config.listAccountIds(context.getRuntimeConfig()).includes(accountId)) {
             throw new Error("This channel account is not configured on this Gateway.");
           }
-          const issued = issueChannelLinkCode({ profileId: action.owner, channelId, accountId });
+          const issued = issueChannelLinkCode({
+            profileId: action.owner,
+            channelId,
+            accountId,
+            ...(displayOnly ? { displayOnly: true } : {}),
+          });
           options.respond(true, {
             status: "pending",
             ...issued,

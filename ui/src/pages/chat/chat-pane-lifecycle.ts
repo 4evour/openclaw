@@ -87,7 +87,11 @@ import {
   readAcknowledgedInitialRun,
 } from "./initial-turn-handoff-admission.ts";
 import { subscribeInitialTurnHandoff } from "./initial-turn-handoff.ts";
-import { applyChatCacheSnapshot, readChatSessionSnapshot } from "./session-message-cache.ts";
+import {
+  applyChatCacheSnapshot,
+  readChatSessionSnapshot,
+  setChatHistoryCursor,
+} from "./session-message-cache.ts";
 import { closeSlot } from "./sidebar-layout.ts";
 
 const adoptedWorkContextAttachments = new WeakSet<object>();
@@ -510,6 +514,16 @@ export abstract class ChatPaneLifecycle extends ChatPaneSessionObservation {
           }
           if (reason === "sharing" || reason === "profile-identity") {
             this.invalidateSessionSharing(event.payload);
+          }
+          if (
+            reason === "profile-identity" &&
+            state.chatMessages.some((row) => {
+              const meta = asNonArrayRecord(asNonArrayRecord(row)["__openclaw"]);
+              return asNonArrayRecord(meta.senderIdentity).type === "observation";
+            })
+          ) {
+            setChatHistoryCursor(state, undefined);
+            void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
           }
         }
         if (event.event === "sessions.changed" || event.event === "session.message") {
