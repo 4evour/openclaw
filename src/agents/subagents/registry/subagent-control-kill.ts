@@ -306,7 +306,7 @@ async function killSubagentRunTree(
     const held = trees.filter((tree) => tree.commandHeld);
     const signals: Promise<void>[] = [];
     const work = (held.length ? trees.filter((tree) => !tree.commandHeld) : trees).map((tree) => {
-      if (!held.length) {
+      if (!held.length || tree.detachRequester || visits.has(tree)) {
         return visit(tree, suppressCompletedWakes);
       }
       const signal = createDeferredCore();
@@ -388,6 +388,7 @@ async function killSubagentRunTree(
           } catch (error) {
             failure = { error };
           }
+          onInterrupted?.();
           result.execAborted = commands?.owners.some((owner) => owner.signal.aborted) === true;
           try {
             await commands?.settle();
@@ -423,10 +424,11 @@ async function killSubagentRunTree(
           if (stopped.result.superseded) {
             return;
           }
+        } else {
+          onInterrupted?.();
         }
         result.descendants = true;
       }
-      onInterrupted?.();
       for (let pending = tree.prepareRead(); pending; pending = tree.prepareRead()) {
         await pending;
       }
