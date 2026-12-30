@@ -132,7 +132,7 @@ class SubagentRunManager extends SubagentLaunchManager {
         runs: this.options.runs,
         context,
         pendingKillClaim: claimParams.expected,
-        commit: claimParams.batch?.commit,
+        commit: claimParams.batch?.commitKillIntent,
         assertCurrent: assertClaimCurrent,
       },
     );
