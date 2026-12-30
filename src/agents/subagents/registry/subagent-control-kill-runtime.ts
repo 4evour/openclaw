@@ -130,6 +130,7 @@ export async function mutateSubagentRunForKill(
     return { killed: false, superseded: true };
   }
   if (resolveSubagentKillTargetState(initial)) {
+    params.onInterrupted?.();
     const retired: SubagentRunKillResult = params.suppressTaskDelivery
       ? await limitSettlement(killSettlement.retireObligations, {
           killed: false,
