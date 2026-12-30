@@ -426,6 +426,7 @@ async function killSubagentRunTree(
         }
         result.descendants = true;
       }
+      onInterrupted?.();
       for (let pending = tree.prepareRead(); pending; pending = tree.prepareRead()) {
         await pending;
       }
