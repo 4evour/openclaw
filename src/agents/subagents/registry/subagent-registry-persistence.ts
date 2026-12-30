@@ -516,11 +516,18 @@ export function createSubagentRetirementBatch(context: OpenClawStateWorkerContex
           receipt = await batch.committed;
           break;
         } catch (error) {
-          if (
-            !(error instanceof SubagentRegistryWriteError) ||
-            error.outcome !== "not-committed" ||
-            !batch.failures.size
-          ) {
+          if (!(error instanceof SubagentRegistryWriteError) || error.outcome !== "not-committed") {
+            throw error;
+          }
+          if (!batch.failures.size) {
+            if (
+              batch.postimages.size > 1 &&
+              row.killIntent &&
+              !subagentRuns.get(row.runId)?.killIntent
+            ) {
+              authority.assertCurrent();
+              return commitRows(planned, context, authority, subagentRuns);
+            }
             throw error;
           }
           if (batch.failures.has(row.runId)) {
