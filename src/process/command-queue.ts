@@ -453,7 +453,7 @@ export function holdQueuedSubagentCommand(
   const lane = `${SUBAGENT_LANE_PREFIX}${requesterSessionKey.trim()}`;
   const state = getQueueState().lanes.get(lane);
   if (!state?.queue.length) {
-    return;
+    return undefined;
   }
   const holds = (state.queue.holds ??= new Map());
   const reservation = { sessionKey, requesterSessionKey };
