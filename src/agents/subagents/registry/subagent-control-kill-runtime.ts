@@ -466,7 +466,11 @@ export async function mutateSubagentRunForKill(
               killSettlement.isCurrent() &&
               isKilledSubagentTarget(terminal)
             ) {
-              return { killed: true, targetState: terminal };
+              await markKilledBestEffort();
+              return limitSettlement(killSettlement.retireObligations, {
+                killed: true,
+                targetState: terminal,
+              });
             }
             return stillActive();
           };
