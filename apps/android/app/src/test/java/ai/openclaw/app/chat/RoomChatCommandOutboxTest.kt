@@ -290,6 +290,22 @@ class RoomChatCommandOutboxTest {
     }
 
   @Test
+  fun restartKeepsAnInterruptedRowForItsReceiptOnlyWhenItsSessionIsKnown() =
+    runTest {
+      val known = store.enqueueQueued("known", nowMs = 10)
+      store.claimForSendingIfAttempt(known.id, known.attemptVersion, retryCount = 0, lastError = null, sentSessionId = "session-1")
+      val unknown = store.enqueueQueued("unknown", nowMs = 20)
+      store.claimForSendingIfAttempt(unknown.id, unknown.attemptVersion, retryCount = 0, lastError = null)
+
+      store.failSendingAfterRestart()
+
+      val byId = store.load("gateway-a").associateBy { it.id }
+      assertEquals(ChatOutboxStatus.Accepted, byId.getValue(known.id).status)
+      assertEquals("session-1", byId.getValue(known.id).sentSessionId)
+      assertEquals(ChatOutboxStatus.Failed, byId.getValue(unknown.id).status)
+    }
+
+  @Test
   fun failSendingAfterRestartKeepsInterruptedRowsVisibleForExplicitRetry() =
     runTest {
       val interrupted = store.enqueueQueued("interrupted", nowMs = 10)
