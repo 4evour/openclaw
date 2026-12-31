@@ -25,7 +25,11 @@ import { isPendingAssistantError } from "./chat-display-projection.core.js";
 import { prepareForwardedMessageCronJobNameResolver } from "./chat-display-projection.cron.js";
 import { readPluginSteeringId } from "./chat-display-projection.history.js";
 import { projectChatDisplayMessage } from "./chat-display-projection.js";
-import { projectOwnerChannelDisplay, withOwnerChannelDisplay } from "./owner-channel-display.js";
+import {
+  projectOwnerChannelDisplay,
+  readOwnerChannelCandidate,
+  withOwnerChannelDisplay,
+} from "./owner-channel-display.js";
 import type { GatewayBroadcastToConnIdsFn } from "./server-broadcast-types.js";
 import type {
   SessionEventSubscriberRegistry,
@@ -538,7 +542,20 @@ async function handleTranscriptUpdateBroadcast(
   }
   const input = message === undefined ? [] : [message];
   const resolveCronJobName = await prepareForwardedMessageCronJobNameResolver(input);
-  const ownerDisplay = (await projectOwnerChannelDisplay(input))[0] !== message;
+  const ownerAudience = readOwnerChannelCandidate(message)
+    ? params
+        .resolveGatewayContext?.()
+        ?.getClientConnIds?.(
+          (client) =>
+            client.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID &&
+            client.connId !== undefined &&
+            connIds.has(client.connId),
+        )
+    : undefined;
+  const owners =
+    ownerAudience?.size && (await projectOwnerChannelDisplay(input))[0] !== message
+      ? ownerAudience
+      : undefined;
   await withPreparedEventRow(
     projection,
     routingAgentId
@@ -648,16 +665,6 @@ async function handleTranscriptUpdateBroadcast(
             : undefined,
       };
       if (!historyReset && projected?.payload) {
-        const owners = ownerDisplay
-          ? params
-              .resolveGatewayContext?.()
-              ?.getClientConnIds?.(
-                (client) =>
-                  client.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID &&
-                  client.connId !== undefined &&
-                  connIds.has(client.connId),
-              )
-          : undefined;
         if (owners?.size) {
           params.broadcastToConnIds(
             "session.message",

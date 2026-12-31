@@ -258,7 +258,7 @@ Click **Remove** to delete your own link.
 - Only direct messages redeem a code. A code posted in a group or channel is spent without linking anything.
 - The sender must already be admitted by the channel's access policy. With an open DM policy, anyone with the code can redeem it, so don't share it.
 - The channel must verify the sender's immutable native ID. A sender already linked to a profile is refused.
-- **Shared Owner** codes change only web chat appearance. Everyone using that profile sees matching messages as their own, including earlier ones from the same channel, account and sender. **Remove** restores the original attribution. Permissions never change.
+- **Shared Owner** requires `operator.write` to confirm or remove accounts. Codes change only web chat appearance. Everyone using that profile sees matching messages as their own, including earlier ones from the same channel, account and sender. **Remove** restores the original attribution. Permissions never change.
 
 The `users.channelIdentity` method requires `operator.sessions.read` on your own profile and never accepts a target profile:
 

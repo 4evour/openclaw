@@ -642,7 +642,17 @@ it("issues replaceable, rate-limited link codes only for the member's configured
     authenticatedUserProfile: gatewayProfile(shared.id),
   };
   clients.add(viewer);
+  viewer.connect = gatewayConnect(["operator.sessions.read"]);
+  expect((await rpc(viewer, { action: "status" }))[0]).toBe(true);
+  expect((await code(viewer))[2]).toMatchObject({
+    message: expect.stringContaining("operator.write"),
+  });
+  viewer.connect = gatewayConnect(["operator.write"]);
   const [displayIssued, display] = await code(viewer);
+  viewer.connect = gatewayConnect(["operator.sessions.read"]);
+  expect((await rpc(viewer, { action: "disconnect", ...target }))[2]).toMatchObject({
+    message: expect.stringContaining("operator.write"),
+  });
   expect(displayIssued).toBe(true);
   expect(takeChannelLinkCode(`link ${display.code}`)).toEqual({
     ...target,

@@ -47,8 +47,14 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
     validateUsersChannelIdentityParams,
     async (options) => {
       try {
-        const action = await preparePersonalProfileAction(options, "operator.sessions.read");
         const { params, context, client } = options;
+        const sharedWrite =
+          client?.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID &&
+          (params.action === "code" || params.action === "disconnect");
+        const action = await preparePersonalProfileAction(
+          options,
+          sharedWrite ? "operator.write" : "operator.sessions.read",
+        );
         const displayOnly = action.owner === GATEWAY_OWNER_PROFILE_ID;
         if (
           displayOnly &&

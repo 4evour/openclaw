@@ -67,7 +67,7 @@ export async function updateOwnerChannelDisplay(
   emitUserProfilesChanged();
 }
 
-function channelAuthor(value: unknown) {
+export function readOwnerChannelCandidate(value: unknown) {
   const message = asOptionalRecord(value);
   const metadata = asOptionalRecord(message?.["__openclaw"]);
   const identity = readTranscriptSenderIdentity(metadata?.senderIdentity);
@@ -112,7 +112,7 @@ export function withOwnerChannelDisplay(value: unknown) {
 }
 
 export async function projectOwnerChannelDisplay(messages: unknown[]) {
-  if (!messages.some(channelAuthor)) {
+  if (!messages.some(readOwnerChannelCandidate)) {
     return messages;
   }
   const accounts = await readOwnerChannelDisplay();
@@ -122,7 +122,7 @@ export async function projectOwnerChannelDisplay(messages: unknown[]) {
   const available = new Map<UserChannelIdentity, Promise<string | undefined>>();
   return Promise.all(
     messages.map(async (value) => {
-      const identity = channelAuthor(value);
+      const identity = readOwnerChannelCandidate(value);
       if (!identity) {
         return value;
       }

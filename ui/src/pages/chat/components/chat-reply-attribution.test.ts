@@ -39,6 +39,7 @@ function draw(
   loaded = true,
   presentation: "group" | "frame" = "group",
   context: Partial<MessageGroup> & {
+    viewerId?: string;
     fetched?: Record<string, unknown>;
     missing?: string[];
     oversized?: string[];
@@ -47,6 +48,7 @@ function draw(
   } = {},
 ) {
   const {
+    viewerId,
     fetched = {},
     missing = [],
     oversized = [],
@@ -98,6 +100,7 @@ function draw(
     },
   );
   const options = {
+    userId: viewerId,
     showReasoning: false,
     showToolCalls: false,
     avatarPlacement: "none" as const,
@@ -170,6 +173,30 @@ it("shows an external reply without opening or looking up a transcript message",
   expect(row?.textContent?.trim()).toBe("Reply to Nextcloud message #41");
   expect(row?.querySelector("a, button, .chat-author-avatar")).toBeNull();
   expect(resolveReplyPreview).not.toHaveBeenCalled();
+});
+
+it("keeps an adjacent explicit reply to a confirmed channel message navigable", () => {
+  const source = untimedMessage("user", "Question", {
+    id: "prompt",
+    senderName: "Alice",
+    senderId: "channel-user",
+    senderDisplayProfileId: "gateway-owner",
+    senderIdentity: {
+      type: "observation",
+      pluginId: "whatsapp",
+      accountId: "default",
+      id: "channel-user",
+      senderKind: "unknown",
+    },
+  });
+  const { row, onOpenReply } = draw(source, [reply("prompt")], true, "group", {
+    viewerId: "gateway-owner",
+    replyShared: true,
+    replyPreviousMessageId: "prompt",
+  });
+  expect(row.querySelector(".chat-reply-attribution__excerpt")).toBeNull();
+  row.querySelector<HTMLButtonElement>("button")!.click();
+  expect(onOpenReply).toHaveBeenCalledWith("prompt");
 });
 
 it("renders one recipient per group and navigates from the name by persisted ID", () => {

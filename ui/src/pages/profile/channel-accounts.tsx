@@ -112,7 +112,7 @@ export function ChannelAccounts() {
                           fallback={
                             <button
                               class="btn btn--sm"
-                              disabled={!view.read().available || Boolean(view.read().busy)}
+                              disabled={!view.read().canChange || Boolean(view.read().busy)}
                               aria-label={t("profilePage.channelAccounts.connectLabel", {
                                 channel: account().label,
                               })}
@@ -134,7 +134,7 @@ export function ChannelAccounts() {
                     >
                       <button
                         class="btn btn--sm"
-                        disabled={!view.read().available || Boolean(view.read().busy)}
+                        disabled={!view.read().canChange || Boolean(view.read().busy)}
                         aria-label={t("profilePage.channelAccounts.removeLabel", {
                           channel: account().label,
                         })}

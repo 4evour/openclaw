@@ -103,6 +103,7 @@ export function prepareMessageGroupFrame(
   const replyLine =
     resolvedReply.sender?.displayProfileId &&
     resolvedReply.sender.displayProfileId === opts.userId &&
+    !resolvedReply.explicitTarget &&
     !resolvedReply.text
       ? NO_REPLY_LINE
       : resolvedReply;

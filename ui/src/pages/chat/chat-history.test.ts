@@ -26,7 +26,11 @@ import {
   type TestState,
   toolEvent,
 } from "./chat-history.inflight.test-support.ts";
-import { loadChatHistory, type ChatEventPayload } from "./chat-history.ts";
+import {
+  invalidateChatHistoryWindow,
+  loadChatHistory,
+  type ChatEventPayload,
+} from "./chat-history.ts";
 import { makeChatHost } from "./chat-host.test-support.ts";
 import type { ChatState } from "./chat-state-contract.ts";
 import { untimedMessage } from "./chat-thread-fixtures.test-support.ts";
@@ -714,6 +718,32 @@ it.each(["relocated branch activity", "rewrite generation"])(
     }
   },
 );
+
+it("retires older author display when the channel confirmation changes", async () => {
+  const old = message("user", "Earlier", {
+    id: "older",
+    seq: 100,
+    senderDisplayProfileId: "gateway-owner",
+  });
+  const overlap = message("assistant", "Answer", { id: "shared", seq: 101 });
+  const state = createState({ messages: [] });
+  const page = { sessionInfo: historySession, totalMessages: 101, hasMore: true };
+  vi.spyOn(state.client!, "request")
+    .mockResolvedValueOnce({
+      ...page,
+      messages: [old, overlap],
+      olderCursor: "earlier",
+      nextOffset: 2,
+      deltaCursor: "before",
+    })
+    .mockResolvedValueOnce({ ...page, messages: [overlap], olderCursor: "new", nextOffset: 1 });
+  await loadChatHistory(state);
+  expect(state.chatMessages).toHaveLength(2);
+  invalidateChatHistoryWindow(state);
+  await loadChatHistory(state, { fresh: true, supersedeInFlight: true });
+  expect(state.chatMessages).toEqual([overlap]);
+  expect(state.chatHistoryPagination).toMatchObject({ hasMore: true, olderCursor: "new" });
+});
 
 it.each(["unrelated tip", "sequence-only overlap", "window reset"])(
   "does not retain a loaded prefix across %s",

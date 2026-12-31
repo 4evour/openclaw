@@ -16,6 +16,7 @@ export type ReplyLine = (
   sender?: SenderIdentity;
   agentAvatar?: ReplyPreview["agentAvatar"];
   openId?: string;
+  explicitTarget?: true;
 };
 
 export const NO_REPLY_LINE: ReplyLine = { state: "hidden" };
@@ -103,6 +104,7 @@ function resolveTarget(
       sender: { ...sender, name },
       agentAvatar: preview?.agentAvatar,
       openId: id,
+      explicitTarget: true,
     };
   }
   if (preview || name) {

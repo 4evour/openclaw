@@ -3,6 +3,7 @@ import type {
   SessionSuggestionEvent,
   SessionTypingEvent,
 } from "../../../../packages/gateway-protocol/src/index.js";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../../../packages/gateway-protocol/src/schema/user-profile-constants.ts";
 import { isConversationConfigChange } from "../../../../src/config/read-dependencies.js";
 import { chatInputOwnerForContext } from "../../app/chat-input-owner.ts";
 import { availableLinkReaders } from "../../app/link-reader-routing.ts";
@@ -28,9 +29,9 @@ import * as chatAvatars from "./chat-avatar.ts";
 import type { ChatCommandDispatchResult } from "./chat-commands.ts";
 import { exportCurrentChat } from "./chat-export.ts";
 import { CHAT_ROUTE_READY_EVENT } from "./chat-history-events.ts";
-import { retireInitialChatSnapshot } from "./chat-history-state.ts";
+import { chatHistoryRequests, retireInitialChatSnapshot } from "./chat-history-state.ts";
 import { syncSelectedSessionMessageSubscription } from "./chat-history-subscription.ts";
-import { loadChatHistory } from "./chat-history.ts";
+import { invalidateChatHistoryWindow, loadChatHistory } from "./chat-history.ts";
 import type { InlineCommandPresentation } from "./chat-inline-command-presentation.ts";
 import { disposeChatLiveEvents } from "./chat-live-events.ts";
 import {
@@ -87,11 +88,7 @@ import {
   readAcknowledgedInitialRun,
 } from "./initial-turn-handoff-admission.ts";
 import { subscribeInitialTurnHandoff } from "./initial-turn-handoff.ts";
-import {
-  applyChatCacheSnapshot,
-  readChatSessionSnapshot,
-  setChatHistoryCursor,
-} from "./session-message-cache.ts";
+import { applyChatCacheSnapshot, readChatSessionSnapshot } from "./session-message-cache.ts";
 import { closeSlot } from "./sidebar-layout.ts";
 
 const adoptedWorkContextAttachments = new WeakSet<object>();
@@ -517,12 +514,14 @@ export abstract class ChatPaneLifecycle extends ChatPaneSessionObservation {
           }
           if (
             reason === "profile-identity" &&
+            this.context.gateway.snapshot.selfUser?.id === GATEWAY_OWNER_PROFILE_ID &&
             state.chatMessages.some((row) => {
               const meta = asNonArrayRecord(asNonArrayRecord(row)["__openclaw"]);
               return asNonArrayRecord(meta.senderIdentity).type === "observation";
             })
           ) {
-            setChatHistoryCursor(state, undefined);
+            chatHistoryRequests(state).retireOlderPages?.();
+            invalidateChatHistoryWindow(state);
             void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
           }
         }

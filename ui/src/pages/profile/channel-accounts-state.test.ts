@@ -72,6 +72,9 @@ it("loads display-only accounts for Shared Owner", async () => {
   const owner = setup(request, GATEWAY_OWNER_PROFILE_ID);
   await vi.waitFor(() => expect(owner.accounts).toEqual([slack]));
   expect(owner.displayOnly).toBe(true);
+  expect(owner.canChange).toBe(false);
+  await owner.mutate("code", slack);
+  expect(request).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a removal visible when an older status read finishes later", async () => {
