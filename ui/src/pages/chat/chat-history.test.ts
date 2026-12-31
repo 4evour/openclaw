@@ -14,6 +14,7 @@ import {
   switchChatHistoryBranch,
 } from "./chat-history-actions.ts";
 import { getChatBranchesQueryState, loadChatBranches } from "./chat-history-branches.ts";
+import { invalidateChatHistoryWindow } from "./chat-history-hydration.ts";
 import { captureOlderHistoryWindow, readOlderHistoryWindow } from "./chat-history-request.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
 import { chatHistoryRequests, resetChatHistoryProjection } from "./chat-history-state.ts";
@@ -26,11 +27,7 @@ import {
   type TestState,
   toolEvent,
 } from "./chat-history.inflight.test-support.ts";
-import {
-  invalidateChatHistoryWindow,
-  loadChatHistory,
-  type ChatEventPayload,
-} from "./chat-history.ts";
+import { loadChatHistory, type ChatEventPayload } from "./chat-history.ts";
 import { makeChatHost } from "./chat-host.test-support.ts";
 import type { ChatState } from "./chat-state-contract.ts";
 import { untimedMessage } from "./chat-thread-fixtures.test-support.ts";

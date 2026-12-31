@@ -29,9 +29,10 @@ import * as chatAvatars from "./chat-avatar.ts";
 import type { ChatCommandDispatchResult } from "./chat-commands.ts";
 import { exportCurrentChat } from "./chat-export.ts";
 import { CHAT_ROUTE_READY_EVENT } from "./chat-history-events.ts";
+import { invalidateChatHistoryWindow } from "./chat-history-hydration.ts";
 import { chatHistoryRequests, retireInitialChatSnapshot } from "./chat-history-state.ts";
 import { syncSelectedSessionMessageSubscription } from "./chat-history-subscription.ts";
-import { invalidateChatHistoryWindow, loadChatHistory } from "./chat-history.ts";
+import { loadChatHistory } from "./chat-history.ts";
 import type { InlineCommandPresentation } from "./chat-inline-command-presentation.ts";
 import { disposeChatLiveEvents } from "./chat-live-events.ts";
 import {
@@ -522,8 +523,8 @@ export abstract class ChatPaneLifecycle extends ChatPaneSessionObservation {
             this.context.gateway.snapshot.selfUser?.id === GATEWAY_OWNER_PROFILE_ID
           ) {
             retireCachedChannelDisplay(state.chatMessagesBySession);
-            chatHistoryRequests(state).retireOlderPages?.();
             if (state.chatMessages.some(hasChannelAuthor)) {
+              chatHistoryRequests(state).retireOlderPages?.();
               invalidateChatHistoryWindow(state, true);
               void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
             }

@@ -598,6 +598,7 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
         (start !== null
           ? edge <= start
           : !boundary ||
+            (refreshed.messages?.length ?? 0) >= state.chatMessages.length ||
             refreshed.messages?.some((row) => nativeHistoryMessageSourceId(row) === boundary))
       ) {
         break;

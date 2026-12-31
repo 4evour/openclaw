@@ -16,6 +16,7 @@ import {
   hasAutomationActivity,
   loadAutomationProjection,
 } from "./chat-automation-projection-loader.ts";
+import { invalidateChatHistoryWindow } from "./chat-history-hydration.ts";
 import type { ChatHistoryPagination } from "./chat-history-pagination.ts";
 import {
   CHAT_HISTORY_OLDER_PAGE_LIMIT,
@@ -32,7 +33,7 @@ import {
 } from "./chat-history-snapshot.ts";
 import { chatHistoryRequests } from "./chat-history-state.ts";
 import { reconcileNativeToolPreambles } from "./chat-history-tool-reconciliation.ts";
-import { invalidateChatHistoryWindow, loadChatHistory } from "./chat-history.ts";
+import { loadChatHistory } from "./chat-history.ts";
 import { requiresChatHistoryReload } from "./chat-older-history-reload.ts";
 import { projectChatReasoning } from "./chat-reasoning.ts";
 import { isHandoffBoundaryItem } from "./chat-sessions-yield.ts";

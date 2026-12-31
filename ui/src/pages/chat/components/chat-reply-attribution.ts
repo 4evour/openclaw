@@ -16,7 +16,6 @@ export type ReplyLine = (
   sender?: SenderIdentity;
   agentAvatar?: ReplyPreview["agentAvatar"];
   openId?: string;
-  explicitTarget?: true;
 };
 
 export const NO_REPLY_LINE: ReplyLine = { state: "hidden" };
@@ -44,7 +43,7 @@ export function presentReplyLine(line: ReplyLine, viewer: ReplyViewer): ReplyLin
   if (!sender) {
     return line;
   }
-  return line.explicitTarget || line.text ? { ...line, sender, name: sender.name } : NO_REPLY_LINE;
+  return { ...line, sender, name: sender.name };
 }
 
 export function splitReplyName(name: string): { first: string; rest: string } {
@@ -130,7 +129,6 @@ function resolveTarget(
       sender: { ...sender, name },
       agentAvatar: preview?.agentAvatar,
       openId: id,
-      explicitTarget: true,
     };
   }
   if (preview || name) {
@@ -195,13 +193,17 @@ export function resolveGroupReplyLine(
   if (targets.some((target) => target?.kind === "current")) {
     const source = group.replyCurrentSource;
     const sender = source && normalizeMessage(source.message).sender;
+    if (
+      source &&
+      sender?.displayProfileId &&
+      isDirectAnswer({ ...group, replyToMessage: source })
+    ) {
+      return NO_REPLY_LINE;
+    }
     return source &&
       (sender || !group.replyShared) &&
       (group.replyShared || source.key !== group.replyTurnSource?.key)
-      ? {
-          ...resolveSource(source.message, sender, lookup, group.replyPreviousMessageId),
-          ...(source.key !== group.replyTurnSource?.key ? { explicitTarget: true } : {}),
-        }
+      ? resolveSource(source.message, sender, lookup, group.replyPreviousMessageId)
       : NO_REPLY_LINE;
   }
   if (isDirectAnswer(group)) {

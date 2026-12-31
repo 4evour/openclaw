@@ -4,6 +4,7 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { racePromiseWithAbortSignal } from "@openclaw/retry";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../../../packages/gateway-protocol/src/schema/user-profile-constants.ts";
 import { GatewayRequestError } from "../../api/gateway-connect-errors.ts";
 import {
   claimControlUiAppOpen,
@@ -18,7 +19,9 @@ import {
 import { isMissingOperatorReadScopeError } from "../../lib/gateway-errors.ts";
 import { formatMissingOperatorReadScopeMessage } from "../../lib/permission-error.ts";
 import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
+import { resolveChatAgentId } from "./chat-agent-id.ts";
 import { isCompletedAssistantReply, hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
+import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import type { prepareHistoryStream as prepareLiveHistoryStream } from "./chat-history-live-stream.ts";
 import {
   type ChatHistoryRecovery,
@@ -79,7 +82,13 @@ import {
   publishChatSessionProjection,
 } from "./history-merge.ts";
 import { applySessionMessagePayload } from "./session-message-apply.ts";
-import { readChatHistoryCursor, readChatHistoryState } from "./session-message-cache.ts";
+import {
+  cacheChatSessionSnapshot,
+  readChatSessionSnapshot,
+  hasChannelAuthor,
+  readChatHistoryCursor,
+  readChatHistoryState,
+} from "./session-message-cache.ts";
 import {
   isLiveTerminalForRun,
   reconcileAuthoritativeTerminalHistory,
@@ -516,6 +525,14 @@ export async function hydrateChatHistory(
     }
     if (startup && !inputRunIds.length && requests.initialHistory?.isCurrent()) {
       inputRunIds = readChatInputRunIds(state);
+    }
+    if (
+      startup &&
+      (!state.selfUser || state.selfUser.id === GATEWAY_OWNER_PROFILE_ID) &&
+      state.chatMessages.some(hasChannelAuthor) &&
+      !requests.windowReset?.isCurrent()
+    ) {
+      invalidateChatHistoryWindow(state, true);
     }
     let cursor = readChatHistoryCursor(state);
     const localReset = requests.windowReset?.isCurrent() ? requests.windowReset : undefined;
@@ -1148,4 +1165,37 @@ export async function hydrateChatHistory(
       );
     }
   }
+}
+
+function clearHistoryCursor(state: ChatState, sessionKey: string, agentId?: string): void {
+  delete state.chatHistoryCursor;
+  if (!state.chatMessagesBySession) {
+    return;
+  }
+  const snapshot = readChatSessionSnapshot(state.chatMessagesBySession, state, {
+    sessionKey,
+    agentId,
+  });
+  if (snapshot?.deltaCursor === undefined && snapshot?.historyState === undefined) {
+    return;
+  }
+  const { deltaCursor: _deltaCursor, historyState: _historyState, ...withoutCursor } = snapshot;
+  cacheChatSessionSnapshot(
+    state.chatMessagesBySession,
+    state,
+    { sessionKey, agentId },
+    withoutCursor,
+  );
+}
+
+export function invalidateChatHistoryWindow(state: ChatHistoryHost, refreshAuthors = false) {
+  const ownsConnection = captureChatConnectionOwner(state);
+  const sessionKey = state.sessionKey;
+  const agentId = resolveChatAgentId(state);
+  chatHistoryRequests(state).windowReset = {
+    refreshAuthors,
+    isCurrent: () =>
+      ownsConnection() && state.sessionKey === sessionKey && resolveChatAgentId(state) === agentId,
+  };
+  clearHistoryCursor(state, sessionKey, agentId);
 }
