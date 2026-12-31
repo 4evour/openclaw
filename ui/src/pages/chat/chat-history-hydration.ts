@@ -442,9 +442,8 @@ export async function hydrateChatHistory(
       requestAgentId,
       state,
       {
-        isCurrent,
+        isCurrent: beforeQuietRead ? () => false : isCurrent,
         signal: read.signal,
-        once: Boolean(beforeQuietRead),
         onDispatch: inputSnapshot.issue,
         canReusePendingInputs: () =>
           !getChatPendingInputs(state)?.ownOnly && !requests.ownInputLookup?.current(),
@@ -599,6 +598,10 @@ export async function hydrateChatHistory(
       (requests.localTurn?.lastActivity !== Infinity ||
         ((active || info?.hasActiveRun) && !info?.activeRunIds?.length))
     ) {
+      const load = requests.historyLoad;
+      if (load.phase === "in-flight" && !isHistoryCursor(response)) {
+        load.unapplied = response;
+      }
       setChatHistoryLoad(state, beforeQuietRead);
       return undefined;
     }

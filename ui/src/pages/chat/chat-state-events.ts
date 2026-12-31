@@ -18,7 +18,7 @@ import {
   getAcceptedChatHistorySession,
   getChatHistoryLoadState,
   invalidateChatInputHistory,
-  localHistoryTurn,
+  localTurn,
 } from "./chat-history-state.ts";
 import { projectedPrompts, receivedTails, submittedChatLeaves } from "./chat-history-stream.ts";
 import { loadChatHistory } from "./chat-history.ts";
@@ -75,7 +75,7 @@ function refreshChatEventHistory(
   reconcileBeforeSend = true,
   immediate?: "sharing" | "compact",
 ): void {
-  if (!immediate && localHistoryTurn(state, "defer")) {
+  if (!immediate && localTurn(state, "defer")) {
     return;
   }
   void loadChatHistory(state, {
@@ -132,7 +132,7 @@ function finishSessionMessageRunReconcile(
   if (cleared) {
     clearPendingQueueItemsForRun(state, runId ?? undefined);
   }
-  if (localHistoryTurn(state, "defer")) {
+  if (localTurn(state, "defer")) {
     return true;
   }
   void loadChatHistory(state, {

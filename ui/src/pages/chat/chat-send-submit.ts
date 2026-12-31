@@ -47,7 +47,7 @@ import {
 import {
   getChatRefreshSendTarget,
   isInitialChatHistoryUnavailable,
-  localHistoryTurn,
+  localTurn,
   setChatError,
 } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
@@ -686,7 +686,7 @@ async function submitChat(
     const held = inlineEdit && isCapturedInterrupt(inlineEdit.source);
     const activeRunQueueMode =
       allowFollowUpDuringRun && !keepsOfflineOrder && !held ? followUpMode : undefined;
-    const turn = activeRunQueueMode === "interrupt" ? localHistoryTurn(host) : undefined;
+    const turn = activeRunQueueMode === "interrupt" ? localTurn(host) : undefined;
     const interrupted =
       !connectionBound && !recoveryRunId && turn?.deferred ? turn.runId : undefined;
     const queuedText = trimHumanMentions(quotedMessage, effectiveMentions);

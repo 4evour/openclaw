@@ -60,6 +60,7 @@ type ChatHistoryLoadState =
       key: string;
       sessions: ChatHistorySessions;
       idleAppendSequence?: number;
+      unapplied?: ObservedChatHistoryResult;
       request: Promise<ObservedChatHistoryResult | undefined>;
       promise: Promise<ObservedChatHistoryResult | undefined>;
       refresh?: {
@@ -99,6 +100,7 @@ export type ChatRefreshSendTarget = {
 
 type ChatHistoryPaneRequests = {
   localTurn?: ReturnType<typeof startLocalTurn>;
+  interruptRetries: Map<string, string>;
   recallInvalidated?: true;
   delayedAck?: { runId: string; sessionId: string; connectionEpoch: number; readAfter: number };
   windowReset?: { isCurrent: () => boolean };
@@ -150,6 +152,7 @@ export function chatHistoryRequests(owner: object): ChatHistoryPaneRequests {
   let requests = chatHistoryPaneRequests.get(owner);
   if (!requests) {
     requests = {
+      interruptRetries: new Map(),
       historyVersion: 0,
       branchVersion: 0,
       branchQuery: undefined,
@@ -168,7 +171,7 @@ export function startLocalTurn(runId: string, lastActivity: number, current: () 
   return { runId, lastActivity, current, acked: false, deferred: false, reads: 0, activity: 0 };
 }
 
-export function localHistoryTurn(state: ChatState, action?: "defer") {
+export function localTurn(state: ChatState, action?: "defer") {
   const requests = chatHistoryRequests(state);
   const turn = requests.localTurn;
   const id = state.chatRunId ?? (turn?.acked ? null : turn?.runId);
@@ -366,6 +369,7 @@ export function ownsChatInputHistory(state: ChatState): boolean {
 export function invalidateChatInputHistory(state: ChatState, replaceTranscript = true) {
   const requests = chatHistoryRequests(state);
   delete requests.localTurn;
+  requests.interruptRetries.clear();
   requests.recallInvalidated = true;
   if (replaceTranscript) {
     delete state.chatLocalInputHistoryBySession?.[state.sessionKey];

@@ -2,11 +2,7 @@ import { DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS } from "@openclaw/gateway-client/bro
 import type { ApplicationContext } from "../../app/context.ts";
 import { areUiSessionKeysEquivalent } from "../../lib/sessions/session-key.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
-import {
-  chatHistoryRequests,
-  getChatHistoryLoadState,
-  localHistoryTurn,
-} from "./chat-history-state.ts";
+import { chatHistoryRequests, getChatHistoryLoadState, localTurn } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import type { ChatPageHost } from "./chat-state-host.ts";
 import { resolveChatAgentId } from "./chat-state-route.ts";
@@ -27,10 +23,7 @@ export async function checkQuietRunHistory(
   sessions: ApplicationContext["sessions"],
   isCurrent: () => boolean,
 ): Promise<void> {
-  if (!state.connected || probe.observation?.readAfter === Infinity) {
-    return;
-  }
-  if (!isCurrent() || !state.chatRunId) {
+  if (!isCurrent() || !state.chatRunId || !state.connected) {
     return;
   }
   const load = getChatHistoryLoadState(state);
@@ -38,16 +31,7 @@ export async function checkQuietRunHistory(
     probe.observation = undefined;
     return;
   }
-  const turn = localHistoryTurn(state);
-  if (turn && !turn.reads) {
-    if (!turn.acked || performance.now() - turn.lastActivity < 90_000) {
-      return;
-    }
-    turn.lastActivity = Infinity;
-    turn.reads++;
-    void loadChatHistory(state, { deferBranches: true, reconcileBeforeSend: true, quiet: true });
-    probe.observation = undefined;
-  }
+  const turn = localTurn(state);
   const { chatRunId: runId, chatRunStartup: startup } = state;
   const requests = chatHistoryRequests(state);
   const { historyVersion, delayedAck } = requests;
@@ -55,7 +39,6 @@ export async function checkQuietRunHistory(
   let previous = probe.observation;
   const now = performance.now();
   const early =
-    !turn &&
     delayedAck?.runId === runId &&
     !streamLength &&
     delayedAck.sessionId === state.currentSessionId &&
@@ -70,6 +53,15 @@ export async function checkQuietRunHistory(
   if (delayedAck && !early) {
     delete requests.delayedAck;
   }
+  if (turn && !turn.reads && !early) {
+    if (!turn.acked || now - turn.lastActivity < 90_000 || previous?.readAfter === Infinity) {
+      return;
+    }
+    turn.lastActivity = Infinity;
+    turn.reads++;
+    void loadChatHistory(state, { deferBranches: true, reconcileBeforeSend: true, quiet: true });
+    previous = undefined;
+  }
   if (
     previous?.runId !== runId ||
     previous.historyVersion !== historyVersion ||
@@ -83,7 +75,7 @@ export async function checkQuietRunHistory(
   const normalDeadline = previous.readAfter;
   const beforeDeadline = now < normalDeadline;
   const earlyDue = early && now >= delayedAck.readAfter;
-  if (!state.client || (beforeDeadline && !earlyDue)) {
+  if (!state.client || normalDeadline === Infinity || (beforeDeadline && !earlyDue)) {
     return;
   }
   delete requests.delayedAck;
@@ -100,12 +92,11 @@ export async function checkQuietRunHistory(
     return;
   }
   previous.readAfter = beforeDeadline ? normalDeadline : performance.now() + 30_000;
-  const row = result?.session;
   if (
-    row?.activeRunIds?.includes(runId) ||
+    result?.session?.activeRunIds?.includes(runId) ||
     !isCurrent() ||
     !ownsConnection() ||
-    localHistoryTurn(state) !== turn ||
+    localTurn(state) !== turn ||
     turn?.activity !== activity ||
     state.sessionKey !== sessionKey ||
     state.currentSessionId !== currentSessionId ||
@@ -119,6 +110,7 @@ export async function checkQuietRunHistory(
     return;
   }
   if (turn) {
+    const row = result?.session;
     if (
       !currentSessionId ||
       row?.sessionId !== currentSessionId ||
@@ -130,6 +122,7 @@ export async function checkQuietRunHistory(
     ) {
       return;
     }
+    turn.reads = 1;
     turn.lastActivity = Infinity;
   }
   void loadChatHistory(state, { deferBranches: true, quiet: Boolean(turn) });

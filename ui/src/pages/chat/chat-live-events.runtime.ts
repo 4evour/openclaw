@@ -23,7 +23,7 @@ import {
   readInjectedChatMessageId,
   type ChatEventPayload,
 } from "./chat-gateway.ts";
-import { localHistoryTurn } from "./chat-history-state.ts";
+import { localTurn } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import { chatOutboxPaneBinding } from "./chat-outbox-owner.ts";
 import {
@@ -187,7 +187,7 @@ function applyPageGatewayEvent(
   event: GatewayEventFrame,
   isPresented: ChatPanePresentation,
 ): void {
-  const local = localHistoryTurn(state);
+  const local = localTurn(state);
   if (event.event === "chat") {
     // SAFETY: Gateway chat payload; its reducer checks run/session identity and normalizes content.
     const incoming = event.payload as ChatEventPayload | undefined;
@@ -288,7 +288,7 @@ function applyPageGatewayEvent(
             ((ended && local.deferred) ||
               recoverMissing ||
               hasPendingSessionMessageReload(state, payload)) &&
-            !localHistoryTurn(state, "defer")
+            !localTurn(state, "defer")
           ) {
             state.pendingSessionMessageReloadSessionKey = null;
             const deferBranches = !isPresented();

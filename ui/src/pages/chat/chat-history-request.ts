@@ -105,7 +105,6 @@ type SharedChatHistoryRequest = {
 
 type SharedChatHistoryConsumer = {
   owner: object;
-  once?: boolean;
   isCurrent: () => boolean;
   signal?: AbortSignal;
   run?: ChatHistoryRunObservation;
@@ -133,7 +132,7 @@ type SharedChatHistoryArgs = [
   consumerOwner: object,
   consumerObservation: Pick<
     SharedChatHistoryConsumer,
-    "isCurrent" | "signal" | "onRetry" | "onDispatch" | "once"
+    "isCurrent" | "signal" | "onRetry" | "onDispatch"
   > & {
     captureRun?: (recovery?: ChatHistoryRecovery) => ChatHistoryRunObservation | undefined;
     canReusePendingInputs?: () => boolean;
@@ -303,7 +302,7 @@ export function requestSharedHistory(
       method,
       controller: deadline,
       signal: controller.signal,
-      isCurrent: () => [...subscribers].some((entry) => !entry.once && entry.isCurrent()),
+      isCurrent: () => [...subscribers].some((entry) => entry.isCurrent()),
       request: attempt,
       onRetry: () => {
         if (shared) {

@@ -16,6 +16,7 @@ import {
 import { visibleSessionMatches } from "../../lib/sessions/navigation.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import {
+  chatHistoryRequests,
   getAcceptedChatRetryTarget,
   getChatHistoryLoadState,
   isExpiredIncognitoSession,
@@ -38,6 +39,7 @@ import {
 } from "./chat-queue.ts";
 import { chatRunPresentation } from "./chat-run-presentation.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
+import { deliverChatQueueItem } from "./chat-send-delivery.ts";
 import { waitForQueuedChatHistory } from "./chat-send-queue-state.ts";
 import { chatOfflineQueueStorageError } from "./chat-send-support.ts";
 import {
@@ -253,9 +255,20 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     return;
   }
   if (isCapturedInterrupt(item)) {
+    const review = userInitiated && item.sendState === "held";
+    const retries = chatHistoryRequests(host).interruptRetries;
+    const interrupted = retries.get(id);
     if (item.sendAttempts) {
       await loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
-    } else if (userInitiated && beginQueuedMessageEdit(host, id) !== "started") {
+    } else if (review && interrupted && host.connected) {
+      const next = updateQueuedMessage(host, id, (row) => ({ ...row, sendState: "waiting-idle" }));
+      if (!next) {
+        return setChatError(host, chatOfflineQueueStorageError());
+      }
+      retries.delete(id);
+      const routingSessionKey = host.sessionKey;
+      await deliverChatQueueItem(host, next, { interrupted, userInitiated, routingSessionKey });
+    } else if (review && !interrupted && beginQueuedMessageEdit(host, id) !== "started") {
       setChatError(host, t("chat.sendErrors.activeLeafChanged"));
     }
     return;

@@ -13,6 +13,7 @@ import { isSessionAwaitingResult } from "../../lib/session-run-state.ts";
 import { visibleDeliverySessionMatches } from "../../lib/sessions/navigation.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import {
+  chatHistoryRequests,
   getAcceptedChatHistorySession,
   getAcceptedChatRetryTarget,
   getChatHistoryLoadState,
@@ -199,41 +200,36 @@ export function waitForQueuedChatHistory(
       return null;
     }
     if (interrupted && options) {
-      const result = typeof loaded === "object" ? loaded : undefined;
+      const raw = history.phase === "in-flight" ? history.unapplied : undefined;
+      const result = typeof loaded === "object" ? loaded : raw;
       const info = result?.sessionInfo;
       const { chatRunId, chatDisplayedLeafEntryId: leaf } = host;
+      const ids = info?.activeRunIds;
+      const sameRun = chatRunId === interrupted && ids?.length === 1 && ids[0] === interrupted;
       const active =
-        chatRunId === interrupted &&
-        info?.activeRunIds?.length === 1 &&
-        info.activeRunIds[0] === interrupted &&
-        info.hasActiveRun !== false;
-      const idle = !chatRunId && info?.hasActiveRun === false && !info.activeRunIds?.length;
+        sameRun && info?.hasActiveRun !== false && (!raw || info?.activeLeafEntryId === leaf);
+      const idle = !chatRunId && info?.hasActiveRun === false && !ids?.length;
       const anchor = result?.messages?.findLast((message) => {
         const id = readSessionMessageIdentity(message);
-        return (
-          id?.runId === interrupted &&
-          !id.isImported &&
-          id.id &&
-          (active ? id.id === leaf : idle && id.role === "assistant")
-        );
+        const matches = active ? id?.id === leaf : idle && id?.role === "assistant";
+        return matches && id?.runId === interrupted && !id.isImported && id.id;
       });
       const expectedLeafEntryId = readSessionMessageIdentity(anchor)?.id;
-      if (
-        !expectedLeafEntryId ||
-        !isCapturedInterrupt(current) ||
-        !item.sessionId ||
-        host.currentSessionId !== item.sessionId ||
-        info?.sessionId !== item.sessionId
-      ) {
+      const session = info?.sessionId;
+      const original = session && session === item.sessionId && host.currentSessionId === session;
+      if (!original || !expectedLeafEntryId || !isCapturedInterrupt(current)) {
         const write = deliveryStateWriter(host, options.storageMode ?? "durable", item.id);
-        return write("held", t("chat.sendErrors.activeLeafChanged"))
-          ? ("failed" as const)
-          : ("storage-failed" as const);
+        const retry = !session || (original && !idle && !ids?.length);
+        if (retry) {
+          chatHistoryRequests(host).interruptRetries.set(item.id, interrupted);
+        }
+        const error = t(retry ? "chat.sendErrors.unverified" : "chat.sendErrors.activeLeafChanged");
+        return write("held", error) ? ("failed" as const) : ("storage-failed" as const);
       }
       options.canDispatch = () =>
         connectionIsCurrent() &&
         ownsTarget() &&
-        host.currentSessionId === item.sessionId &&
+        host.currentSessionId === session &&
         host.chatRunId === chatRunId &&
         host.chatDisplayedLeafEntryId === leaf;
       return { item: current, expectedLeafEntryId };
@@ -301,10 +297,8 @@ export function deliveryStateWriter(
         return item;
       }
       const prior = beforeAttempt ?? item;
-      if (
-        sendState === "failed" &&
-        (prior.offlineTarget === "guarded" || isCapturedInterrupt(prior))
-      ) {
+      const guarded = prior.offlineTarget === "guarded" || isCapturedInterrupt(prior);
+      if (sendState === "failed" && guarded) {
         const { sendAttempts, sendRequestStartedAtMs } = prior;
         return {
           ...item,
@@ -363,10 +357,8 @@ export function finishChatDeliveryAdmission(
       routingSessionKey,
       options?.routingSessionKey,
     );
-  if (
-    !hasValidQueuedRoutingSessionKey(current, scope) ||
-    (isCapturedInterrupt(current) && !(options?.interrupted && options.canDispatch?.()))
-  ) {
+  const held = isCapturedInterrupt(current) && !(options?.interrupted && options.canDispatch?.());
+  if (!hasValidQueuedRoutingSessionKey(current, scope) || held) {
     return setState("held", t("chat.queue.destinationMismatch")) ? "pending" : storageFailed();
   }
   if (
@@ -505,9 +497,8 @@ export async function settleDeliverySettings(
     current = readQueuedMessageById(host, item.id);
     if (
       repair &&
-      (!options?.refreshTarget ||
+      ((options?.refreshTarget && !matchesChatSendTarget(host, options.refreshTarget.history)) ||
         !host.connected ||
-        !matchesChatSendTarget(host, options.refreshTarget.history) ||
         !current ||
         !sameQueuedDeliveryVersion(current, item) ||
         isQueuedMessageBeingEdited(host, item.id))
