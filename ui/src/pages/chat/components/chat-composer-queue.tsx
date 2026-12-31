@@ -8,6 +8,7 @@ import "../../../components/tooltip.ts";
 import { registerChatQueueBlockedEnglish } from "../../../i18n/locales/en-chat-queue-blocked.ts";
 import {
   chatQueueMovableSegments,
+  isCapturedInterrupt,
   isMovableChatQueueItem,
   isFollowUpQueueMode,
 } from "../../../lib/chat/chat-queue-order.ts";
@@ -459,7 +460,7 @@ function ChatQueueItem(rowProps: {
     item().sendState === "submitting" ||
     item().sendState === "sending";
   const editing = () => edit()?.editingId === item().id;
-  const saveDraft = () => item().sendState === "held";
+  const saveDraft = () => isCapturedInterrupt(item());
   const mentionText = () => edit()?.editingText ?? item().text;
   const mentions = () => edit()?.editingMentions;
   const steerOffered = () =>

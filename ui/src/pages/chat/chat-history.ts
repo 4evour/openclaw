@@ -108,7 +108,7 @@ export async function loadChatHistory(
   }
   const method = startup ? "chat.startup" : "chat.history";
   const connection = { ...target, client };
-  const { snapshot } = opts;
+  const { snapshot, deferredRunId: local } = opts;
   const deltaCursor = snapshot ? undefined : readChatHistoryCursor(state);
   const ids = opts.recovered?.inputRunIds ?? readChatInputRunIds(state);
   const receipt = snapshot?.receipt;
@@ -129,9 +129,7 @@ export async function loadChatHistory(
       history?.stateRevision,
     ]);
   const requestKey = historyKey(deltaCursor, readChatHistoryState(state, deltaCursor));
-  const run =
-    opts.supersedeInFlight &&
-    (opts.deferredRunId ?? projectedPrompts.get(previous)?.item.sendRunId);
+  const run = opts.supersedeInFlight && (local ?? projectedPrompts.get(previous)?.item.sendRunId);
   const defer = run && !requests.historyRead && opts.completedRun?.() === run;
   if (defer) {
     const end = (): undefined => void pendingHistoryReads.delete(state);

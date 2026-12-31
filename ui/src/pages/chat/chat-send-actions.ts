@@ -255,7 +255,7 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     return;
   }
   if (isCapturedInterrupt(item)) {
-    const review = userInitiated && item.sendState === "held";
+    const review = userInitiated && (item.sendState === "held" || item.sendState === "failed");
     const branch = chatHistoryRequests(host).interruptRetries;
     const runId = branch.get(id);
     if (item.sendAttempts) {

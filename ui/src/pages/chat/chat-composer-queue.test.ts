@@ -413,9 +413,10 @@ describe("chat composer queue reordering", () => {
     expect(onQueueRemove).toHaveBeenCalledWith("c");
   });
 
-  it("labels a held Interrupt edit as saving the draft", () => {
+  it.each(["held", "failed"] as const)("saves a %s Interrupt draft", (sendState) => {
     const queuedEdit = { editingId: "a", onCancel: vi.fn() };
-    const { container } = renderQueue({ queue: items("a", "held"), queuedEdit });
+    const row = { sendState, offlineTarget: "captured", queueMode: "interrupt" } as const;
+    const { container } = renderQueue({ queue: [waiting("a", 1, row)], queuedEdit });
     expect(find(container, "edit-submit")?.getAttribute("aria-label")).toBe("Save draft");
   });
 

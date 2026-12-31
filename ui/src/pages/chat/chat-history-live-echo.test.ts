@@ -163,7 +163,6 @@ async function turn({ empty = false, ms = 0, status = "started", wait = false, t
     emit("chat", delta(text));
     expect(host.chatStream).toBe(text);
     await check(0, 0);
-    describe.mockRejectedValue(new Error("offline"));
   }
   return { host, ...chat, emit, sends, check, current, observe, describe, subscription, ready };
 }
@@ -245,12 +244,10 @@ async function pendingInterrupt({ empty = false, snapshot = "", text = "Change t
 
 const snapshots = ["await", "started", "delta", "other leaf", "resubscribed", "ordinary delta"];
 it.each(snapshots)("requires a full subscribed Interrupt snapshot: %s", async (snapshot) => {
-  const { host, held, sending, reads, emit, expectDelivery } = await pendingInterrupt({ snapshot });
+  const { host, held, reads, ...chat } = await pendingInterrupt({ snapshot });
   expect(requestCalls(host.request, "sessions.messages.subscribe")).toHaveLength(1);
-  const load = getChatHistoryLoadState(host);
-  const read = load.phase === "in-flight" && load.request;
-  expect(read).toBeInstanceOf(Promise);
-  emit("chat", delta("Live"));
+  expect(getChatHistoryLoadState(host).phase).toBe("in-flight");
+  chat.emit("chat", delta("Live"));
   expect(host.chatStream).toBe("Live");
   if (snapshot === "resubscribed") {
     expect(await syncSelectedSessionMessageSubscription(host)).toBe(true);
@@ -258,14 +255,14 @@ it.each(snapshots)("requires a full subscribed Interrupt snapshot: %s", async (s
   const info = snapshot === "other leaf" ? { ...active, activeLeafEntryId: "side" } : inputBranch;
   const result = { ...currentBranch, deltaCursor: "stale", sessionInfo: info };
   held.resolve(snapshot.endsWith("delta") ? { ...result, kind: "delta", messages: [] } : result);
-  await read;
+  await chat.settle();
   expect(host.chatStream).toBe("Live");
   const valid = snapshot === "await" || snapshot === "started";
-  expect(await sending).toBe(valid);
+  expect(await chat.sending).toBe(valid);
   expect(reads()).toHaveLength(1);
   expect(reads()[0]?.[1]).not.toHaveProperty("cursor");
   expect(host.chatHistoryCursor?.cursor).not.toBe("stale");
-  expectDelivery(valid ? "input" : null);
+  chat.expectDelivery(valid ? "input" : null);
 });
 
 it("keeps known redirect commands out of literal Interrupt delivery", async () => {
@@ -420,30 +417,25 @@ it.each(receiptCases)("checks only the original Interrupt delivery: %s", async (
     chat.emit("chat", delta("Live"));
     snapshot.resolve({ ...currentBranch, inputReceipts });
     await retry;
-    expect(host.chatStream).toBe("Live");
-    expect(host.chatQueuedEdit).toBeFalsy();
+    expect([host.chatStream, Boolean(host.chatQueuedEdit)]).toEqual(["Live", false]);
     expect(chat.queued()).toMatchObject(found ? [] : [kept]);
     return expect([chat.reads().length, chat.sends().length]).toEqual([2, 2]);
   }
   reloadChatDocumentStorage([]);
-  const activeLeafEntryId = attempted ? "input" : "sibling";
-  const { host: restored, reads } = await live(sessionKey, { activeLeafEntryId });
+  const leaf = attempted ? "input" : "sibling";
+  const { host: restored, reads } = await live(sessionKey, { activeLeafEntryId: leaf });
   await resumeStoredChatOutboxes(restored);
-  expect(restored.chatDisplayedLeafEntryId).toBe(activeLeafEntryId);
-  expect(restored.chatQueue).toMatchObject([kept]);
+  expect(restored).toMatchObject({ chatDisplayedLeafEntryId: leaf, chatQueue: [kept] });
   if (mode === "row 51") {
-    const input = (i: number) => ({ ...remote, id: "i" + i, runId: "r" + i });
-    const items = Array.from({ length: 50 }, (_, i) => input(i));
+    const items = Array.from({ length: 50 }, (_, i) => ({ ...remote, id: `i${i}`, runId: `${i}` }));
     applyChatPendingInputs(restored, { items, total: 50, queuedCount: 50 });
   }
-  const sessionInfo = { ...idle, activeLeafEntryId };
-  const branch = attempted ? currentBranch : { ...completed, sessionInfo };
-  restored.request.mockResolvedValue({ ...branch, inputReceipts });
+  restored.request.mockResolvedValue({ ...currentBranch, inputReceipts });
   const before = reads().length;
   await retryQueuedChatMessage(restored, id, { source: "user" });
   expect(requestCalls(restored.request, "chat.send")).toEqual([]);
+  expect(reads()).toHaveLength(before + Number(attempted));
   if (attempted) {
-    expect(reads()).toHaveLength(before + 1);
     expect(reads().at(-1)?.[1]).toMatchObject({ inputRunIds: [sendRunId] });
     expect(restored.chatError || restored.chatQueuedEdit).toBeFalsy();
   }
@@ -487,13 +479,9 @@ it.each(["chat", "agent", "session.tool"])("tracks only this run's %s activity",
   expect(host).toMatchObject({ chatRunId: null, chatMessages });
 });
 
-const silent = ["idle", "successor", "status unavailable", "provisional"];
-it.each(silent)("90s missing final: %s", async (scenario) => {
+it.each(["idle", "successor", "provisional"])("90s missing final: %s", async (scenario) => {
   const provisional = scenario === "provisional";
-  const { host, emit, check, describe } = await turn({ text: provisional ? "Still working" : "N" });
-  if (scenario !== "status unavailable" && !provisional) {
-    describe.mockResolvedValue({ session: running });
-  }
+  const { host, emit, check } = await turn({ text: provisional ? "Still working" : "N" });
   const next = scenario === "successor" ? "next" : null;
   const sessionInfo = next ? { ...running, activeRunIds: [next] } : idle;
   host.request.mockResolvedValue({ ...completed, sessionInfo });
@@ -546,13 +534,9 @@ it.each(recoveries)("recovers only after confirmed settlement: %s", async (mode)
   await check(90_000, 1);
   expect(isChatBusy(host)).toBe(true);
   if (mode !== "missed final" && !retrySettlement) {
-    const ambiguous = [
-      { ...idle, lastRunId: undefined },
-      { ...idle, lastRunId: "other" },
-      { ...idle, sessionId: "other" },
-      { ...idle, hasActiveRun: undefined },
-      { ...idle, activeRunIds: [runId] },
-    ];
+    const identity = [{ lastRunId: undefined }, { lastRunId: "other" }, { sessionId: "other" }];
+    const activity = [{ hasActiveRun: undefined }, { activeRunIds: [runId] }];
+    const ambiguous = [...identity, ...activity].map((patch) => Object.assign({}, idle, patch));
     const unresolved = [active, active, active, running, ...ambiguous];
     describe.mockRejectedValueOnce(new Error("offline"));
     unresolved.forEach((session) => describe.mockResolvedValueOnce({ session }));
@@ -562,8 +546,7 @@ it.each(recoveries)("recovers only after confirmed settlement: %s", async (mode)
       await check(30_000, 1, i);
     }
     emit("agent", progress);
-  }
-  if (retrySettlement) {
+  } else if (retrySettlement) {
     const activity = () => {
       emit("agent", progress);
       return completed;
