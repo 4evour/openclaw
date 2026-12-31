@@ -48,9 +48,6 @@ export async function checkQuietRunHistory(
     void loadChatHistory(state, { deferBranches: true, reconcileBeforeSend: true, quiet: true });
     probe.observation = undefined;
   }
-  if (turn?.reads === 2 && turn.lastActivity === Infinity) {
-    return;
-  }
   const { chatRunId: runId, chatRunStartup: startup } = state;
   const requests = chatHistoryRequests(state);
   const { historyVersion, delayedAck } = requests;
@@ -133,7 +130,6 @@ export async function checkQuietRunHistory(
     ) {
       return;
     }
-    turn.reads = 2;
     turn.lastActivity = Infinity;
   }
   void loadChatHistory(state, { deferBranches: true, quiet: Boolean(turn) });

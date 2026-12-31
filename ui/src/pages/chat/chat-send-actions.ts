@@ -22,6 +22,7 @@ import {
   isInitialChatHistoryUnavailable,
   setChatError,
 } from "./chat-history-state.ts";
+import { loadChatHistory } from "./chat-history.ts";
 import { chatOutboxItemMatchesPane } from "./chat-outbox-owner.projection.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import type { ChatRetryIntent } from "./chat-outbox-readiness.ts";
@@ -252,7 +253,9 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     return;
   }
   if (isCapturedInterrupt(item)) {
-    if (userInitiated && beginQueuedMessageEdit(host, id) !== "started") {
+    if (item.sendAttempts) {
+      await loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
+    } else if (userInitiated && beginQueuedMessageEdit(host, id) !== "started") {
       setChatError(host, t("chat.sendErrors.activeLeafChanged"));
     }
     return;
