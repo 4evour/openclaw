@@ -4,6 +4,7 @@ import { GATEWAY_OWNER_PROFILE_ID } from "../../../packages/gateway-protocol/src
 import { issueChannelLinkCode, takeChannelLinkCode } from "../../gateway/channel-link-codes.js";
 import { createChannelMentionProjector } from "../../gateway/chat-display-projection.channel-mentions.js";
 import {
+  createLiveChannelAuthors,
   projectOwnerChannelDisplay,
   updateOwnerChannelDisplay,
 } from "../../gateway/owner-channel-display.js";
@@ -159,12 +160,23 @@ it("shows only the confirmed account as Shared Owner without linking its permiss
   expect((await reader.project([nested]))[0]).toMatchObject({
     __openclaw: { replyToMessage: { message: displayed[0] } },
   });
+  const changed = vi.fn();
+  const live = createLiveChannelAuthors(new AbortController().signal, changed);
+  await live.refresh();
+  await live.refresh();
+  expect(changed).toHaveBeenCalledOnce();
   using failedRead = vi
     .spyOn(machineState, "readConfigMachineStateAsync")
     .mockRejectedValueOnce(new Error("overloaded"));
+  expect(live.matches(messages[0])).toBe(true);
+  expect(live.matches(messages[1])).toBe(false);
+  expect(failedRead).not.toHaveBeenCalled();
   expect(await projectOwnerChannelDisplay(messages)).toBe(messages);
   expect(failedRead).toHaveBeenCalledOnce();
   await changeCanonicalUserChannelIdentity("link", bob, sender);
+  await live.refresh();
+  expect(live.matches(messages[0])).toBe(false);
+  expect(changed).toHaveBeenCalledTimes(2);
   expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
   await updateOwnerChannelDisplay(target, null);
   expect(await readCanonicalUserChannelIdentityProfileId(sender)).toBe(bob);

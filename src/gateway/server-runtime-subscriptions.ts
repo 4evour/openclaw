@@ -1,4 +1,5 @@
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/user-profile-constants.js";
 import { isAgentLifecycleYieldedWaiting } from "../agents/agent-lifecycle-parent-state.js";
 import { isDefinitiveRunLifecycle } from "../agents/agent-run-terminal-outcome.js";
 import { onBackgroundProcessesChanged } from "../agents/bash-process-registry.js";
@@ -73,6 +74,7 @@ import {
   type ChatAbortTerminalDispatch,
 } from "./chat-abort-lifecycle-internal.js";
 import { bumpGatewayAccessRevision } from "./gateway-access-revision.js";
+import { createLiveChannelAuthors } from "./owner-channel-display.js";
 import { projectLifecycleChatErrorDetail } from "./server-chat-error-kind.js";
 import { resolveVisibleActiveSessionRunState } from "./server-methods/session-active-runs.js";
 import { dispatchEventHandler } from "./server-runtime-event-dispatch.js";
@@ -107,7 +109,18 @@ function matchesAgentSession(
 export function startGatewayEventSubscriptions(params: GatewayEventSubscriptionParams) {
   const getScopedRpcSource = (runId: string) =>
     getRpcSourceForGateway(runId, params.resolveGatewayContext);
+  const authors = createLiveChannelAuthors(params.signal, () => {
+    const owners = params
+      .resolveGatewayContext?.()
+      ?.getClientConnIds?.(
+        (client) => client.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID,
+      );
+    if (owners?.size) {
+      params.broadcastToConnIds("sessions.changed", { reason: "channel-authors" }, owners);
+    }
+  });
   const sessionEventPublication = {
+    isOwnerChannelMessage: authors.matches,
     sessionEventSubscribers: params.sessionEventSubscribers,
     sessionMessageSubscribers: params.sessionMessageSubscribers,
     getSessionRowProjection: params.getSessionRowProjection,
@@ -749,7 +762,9 @@ export function startGatewayEventSubscriptions(params: GatewayEventSubscriptionP
   });
 
   const unsubscribeSessionIdentity = onSessionIdentityMutation(() => bumpGatewayAccessRevision());
+  void authors.refresh();
   const unsubscribeProfileChanges = onUserProfilesChanged(() => {
+    void authors.refresh();
     params.refreshConnectedUserProfiles();
     params.broadcastToConnIds(
       "sessions.changed",

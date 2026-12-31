@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { Check } from "typebox/value";
 import {
@@ -57,7 +58,7 @@ export async function updateOwnerChannelDisplay(
   });
 }
 
-export function readOwnerChannelCandidate(value: unknown) {
+function readOwnerChannelCandidate(value: unknown) {
   const message = asOptionalRecord(value);
   const metadata = asOptionalRecord(message?.["__openclaw"]);
   const identity = readTranscriptSenderIdentity(metadata?.senderIdentity);
@@ -101,43 +102,60 @@ export function withOwnerChannelDisplay(value: unknown) {
   };
 }
 
+async function confirmedAuthors() {
+  const accounts = await readOwnerChannelDisplay();
+  const linked = await Promise.all(
+    accounts.map((account) => readCanonicalUserChannelIdentityProfileId(account)),
+  );
+  return accounts.filter((_, index) => !linked[index]);
+}
+
+function matchesAuthor(accounts: UserChannelIdentity[], value: unknown) {
+  const identity = accounts.length ? readOwnerChannelCandidate(value) : undefined;
+  return (
+    identity !== undefined &&
+    accounts.some(
+      (entry) =>
+        entry.channelId === identity.pluginId &&
+        entry.accountId === identity.accountId &&
+        entry.senderId === identity.id,
+    )
+  );
+}
+
+export function createLiveChannelAuthors(signal: AbortSignal, changed: () => void) {
+  let authors: UserChannelIdentity[] = [];
+  let generation = 0;
+  let ready = false;
+  return {
+    matches: (value: unknown) => ready && matchesAuthor(authors, value),
+    async refresh() {
+      const current = ++generation;
+      ready = false;
+      const next = await confirmedAuthors().catch(() => undefined);
+      if (current !== generation || signal.aborted || !next) {
+        return;
+      }
+      ready = true;
+      if (isDeepStrictEqual(authors, next)) {
+        return;
+      }
+      authors = next;
+      changed();
+    },
+  };
+}
+
 export async function projectOwnerChannelDisplay<T>(
   messages: T[],
 ): Promise<(T | Record<string, unknown>)[]> {
-  try {
-    return await projectConfirmedAuthors(messages);
-  } catch {
-    return messages;
-  }
-}
-
-async function projectConfirmedAuthors<T>(messages: T[]) {
   if (!messages.some(readOwnerChannelCandidate)) {
     return messages;
   }
-  const accounts = await readOwnerChannelDisplay();
-  if (!accounts.length) {
-    return messages;
-  }
-  const available = new Map<UserChannelIdentity, Promise<string | undefined>>();
-  return Promise.all(
-    messages.map(async (value) => {
-      const identity = readOwnerChannelCandidate(value);
-      if (!identity) {
-        return value;
-      }
-      const account = accounts.find(
-        (entry) =>
-          entry.channelId === identity.pluginId &&
-          entry.accountId === identity.accountId &&
-          entry.senderId === identity.id,
-      );
-      if (!account) {
-        return value;
-      }
-      const personal = available.get(account) ?? readCanonicalUserChannelIdentityProfileId(account);
-      available.set(account, personal);
-      return (await personal) ? value : withOwnerChannelDisplay(value);
-    }),
-  );
+  const accounts = await confirmedAuthors().catch(() => undefined);
+  return accounts?.length
+    ? messages.map((message) =>
+        matchesAuthor(accounts, message) ? withOwnerChannelDisplay(message) : message,
+      )
+    : messages;
 }

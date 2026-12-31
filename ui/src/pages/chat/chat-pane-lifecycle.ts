@@ -519,12 +519,12 @@ export abstract class ChatPaneLifecycle extends ChatPaneSessionObservation {
             this.invalidateSessionSharing(event.payload);
           }
           if (
-            reason === "profile-identity" &&
+            reason === "channel-authors" &&
             this.context.gateway.snapshot.selfUser?.id === GATEWAY_OWNER_PROFILE_ID
           ) {
             retireCachedChannelDisplay(state.chatMessagesBySession);
+            chatHistoryRequests(state).retireOlderPages?.();
             if (state.chatMessages.some(hasChannelAuthor)) {
-              chatHistoryRequests(state).retireOlderPages?.();
               invalidateChatHistoryWindow(state, true);
               void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
             }

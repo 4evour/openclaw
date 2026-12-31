@@ -578,31 +578,18 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
 ): Promise<Tail> {
   const reset = chatHistoryRequests(state).windowReset;
   if (reset?.refreshAuthors && reset.isCurrent()) {
-    const start = retainedRawHistoryStart(state.chatHistoryPagination);
-    const boundary =
-      start === null
-        ? nativeHistoryMessageSourceId(
-            oldestPositionedHistoryMessage(state.chatMessages)?.message ?? state.chatMessages[0],
-          )
-        : undefined;
+    const boundary = nativeHistoryMessageSourceId(
+      oldestPositionedHistoryMessage(state.chatMessages)?.message ?? state.chatMessages[0],
+    );
     const refreshed = { ...tail };
     while (
       refreshed.olderCursor &&
       !refreshed.windowReset &&
       isCurrent() &&
-      historySessionId(refreshed) === state.currentSessionId
+      historySessionId(refreshed) === state.currentSessionId &&
+      (refreshed.messages?.length ?? 0) < state.chatMessages.length &&
+      !refreshed.messages?.some((row) => boundary && nativeHistoryMessageSourceId(row) === boundary)
     ) {
-      const edge = retainedRawHistoryStart(resolveChatHistoryPagination(refreshed));
-      if (
-        edge === null ||
-        (start !== null
-          ? edge <= start
-          : !boundary ||
-            (refreshed.messages?.length ?? 0) >= state.chatMessages.length ||
-            refreshed.messages?.some((row) => nativeHistoryMessageSourceId(row) === boundary))
-      ) {
-        break;
-      }
       const older = await requestOlderChatHistoryPage(
         client,
         sessionKey,
@@ -611,17 +598,15 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
         isCurrent,
         signal,
       );
-      const next = retainedRawHistoryStart(resolveChatHistoryPagination(older));
-      if (
-        older.windowReset ||
-        historySessionId(older) !== state.currentSessionId ||
-        next === null ||
-        next >= edge
-      ) {
+      if (older.windowReset || historySessionId(older) !== state.currentSessionId) {
+        break;
+      }
+      const messages = prependUniqueNativeMessages(older.messages ?? [], refreshed.messages ?? []);
+      if (messages.length <= (refreshed.messages?.length ?? 0)) {
         break;
       }
       Object.assign(refreshed, {
-        messages: prependUniqueNativeMessages(older.messages ?? [], refreshed.messages ?? []),
+        messages,
         hasMore: older.hasMore,
         olderCursor: older.olderCursor,
         nextOffset: older.nextOffset,

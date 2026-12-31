@@ -737,10 +737,9 @@ it.each(["open", "restored"])("refreshes older author display in an %s chat", as
     })
     .mockResolvedValueOnce({ ...page, messages: [overlap], olderCursor: "new", nextOffset: 1 })
     .mockResolvedValueOnce({
-      ...page,
+      sessionInfo: historySession,
       messages: [refreshed],
       olderCursor: "refreshed",
-      nextOffset: 2,
     });
   await loadChatHistory(state);
   expect(state.chatMessages).toHaveLength(2);

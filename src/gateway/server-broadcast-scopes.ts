@@ -106,7 +106,13 @@ const EVENT_SCOPE_GUARDS: Record<string, string[]> = {
   "portal.changed": [READ_SCOPE],
 };
 
-const SESSION_CATALOG_INVALIDATIONS = new Set(["delete", "groups", "sharing", "profile-identity"]);
+const SESSION_CATALOG_INVALIDATIONS = new Set([
+  "delete",
+  "groups",
+  "sharing",
+  "profile-identity",
+  "channel-authors",
+]);
 
 export function isPlainEventPayload(payload: unknown): payload is Record<string, unknown> {
   if (isProxy(payload) || !isRecord(payload)) {
