@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Check } from "typebox/value";
+import { GATEWAY_CLIENT_IDS } from "../../../packages/gateway-protocol/src/client-info.js";
 import {
   ErrorCodes,
   errorShape,
@@ -11,6 +12,7 @@ import {
   type UsersChannelIdentityResult,
 } from "../../../packages/gateway-protocol/src/schema/users.js";
 import { normalizeAllowFromEntry } from "../../auto-reply/sender-identity.js";
+import { normalizeChatChannelId } from "../../channels/ids.js";
 import { resolveChannelPluginRegistration } from "../../channels/plugins/registry.js";
 import {
   resolveChannelConfigActivationFacts,
@@ -29,12 +31,24 @@ import type { UserChannelIdentity } from "../../state/user-profiles.types.js";
 import { cancelChannelLinkCode, issueChannelLinkCode } from "../channel-link-codes.js";
 import { readChannelNotificationUnreachableReason } from "../channel-notification-reachability.js";
 import { resolveLinkedRoleDmAccess } from "../channel-operator-authority.js";
+import { hasGatewayAdminScope } from "../operator-scopes.js";
 import { createProviderBrowserAuthSession } from "../provider-browser-auth.js";
 import { preparePersonalProfileAction } from "./personal-profile-authorization.js";
-import type { GatewayRequestHandlers } from "./types.js";
+import type { GatewayClient, GatewayRequestHandlers } from "./types.js";
 import { defineValidatedGatewayMethod } from "./validation.js";
 
-export async function resolveOwnerChannelSenders(cfg: OpenClawConfig) {
+export async function resolveOwnerChannelSenders(
+  cfg: OpenClawConfig,
+  profileId: string,
+  client: GatewayClient,
+) {
+  if (
+    profileId !== GATEWAY_OWNER_PROFILE_ID ||
+    !hasGatewayAdminScope(client) ||
+    client.connect.client?.id !== GATEWAY_CLIENT_IDS.CONTROL_UI
+  ) {
+    return undefined;
+  }
   const groups = new Map<string, UserChannelIdentity[]>();
   for (const entry of cfg.commands?.ownerAllowFrom ?? []) {
     const value = String(entry).trim();
@@ -43,7 +57,8 @@ export async function resolveOwnerChannelSenders(cfg: OpenClawConfig) {
       continue;
     }
     const scoped = parseAccountQualifiedCommandOwner(value);
-    const channelId = scoped?.channelId ?? value.slice(0, colon).toLowerCase();
+    const prefix = value.slice(0, colon).toLowerCase();
+    const channelId = scoped?.channelId ?? normalizeChatChannelId(prefix) ?? prefix;
     const sender = scoped?.senderId ?? value.slice(colon + 1).trim();
     if (!sender || channelId === "account") {
       continue;
@@ -56,9 +71,9 @@ export async function resolveOwnerChannelSenders(cfg: OpenClawConfig) {
       if (scoped && scoped.accountId !== accountId) {
         continue;
       }
-      const ids =
-        plugin.commands?.resolveOwnerSenderIds?.(sender) ??
-        normalizeAllowFromEntry({ cfg, plugin, accountId, value: sender });
+      const ids = plugin.commands?.resolveOwnerSenderIds?.(sender) ?? [
+        ...new Set([sender, ...normalizeAllowFromEntry({ cfg, plugin, accountId, value: sender })]),
+      ];
       const variants = ids.map((senderId) => ({ channelId, accountId, senderId }));
       if (variants.every((identity) => Check(UserChannelIdentitySchema, identity))) {
         groups.set(JSON.stringify(variants), variants);

@@ -1,5 +1,4 @@
 import { isValidBase64 } from "@openclaw/media-core/base64";
-import { GATEWAY_CLIENT_IDS } from "../../../packages/gateway-protocol/src/client-info.js";
 import {
   ErrorCodes,
   GatewayErrorDetailCodes,
@@ -43,7 +42,6 @@ import {
   publicGitHubCoauthorEmail,
 } from "../../../packages/gateway-protocol/src/schema/git-coauthor-identity.js";
 import { UI_RAIL_SHORTCUTS_PREFERENCE_KEY } from "../../../packages/gateway-protocol/src/schema/ui-navigation-preferences.js";
-import { GATEWAY_OWNER_PROFILE_ID } from "../../../packages/gateway-protocol/src/schema/user-profile-constants.js";
 import { resolveConfiguredGitHubHost } from "../../agents/github-host.js";
 import { resolveSystemGitHubIdentityStatus } from "../../agents/github-tool-identity.js";
 import { isAuditLedgerEnabled } from "../../audit/audit-config.js";
@@ -423,11 +421,9 @@ export const usersHandlers: GatewayRequestHandlers = {
         return;
       }
       const cfg = options.context.getRuntimeConfig();
-      const ownerChannelSenders =
-        profileId === GATEWAY_OWNER_PROFILE_ID &&
-        client.connect.client?.id === GATEWAY_CLIENT_IDS.CONTROL_UI
-          ? await resolveOwnerChannelSenders(cfg).catch(() => undefined)
-          : undefined;
+      const ownerChannelSenders = await resolveOwnerChannelSenders(cfg, profileId, client).catch(
+        () => undefined,
+      );
       const host = resolveConfiguredGitHubHost(cfg);
       const availability = await prepareUserProfileGitHubAttribution([profileId], {
         host,

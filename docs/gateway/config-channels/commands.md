@@ -85,7 +85,7 @@ commands and tools but no operator permissions.
 A sender who is linked to a user profile but not listed gets that profile's
 permissions.
 
-In Control UI chat, everyone using the shared **Owner** login sees messages from
+In Control UI chat, administrators using the shared **Owner** login see messages from
 `commands.ownerAllowFrom` senders on loaded channels as their own. Wildcards
 and entries without a channel do not count. Personal links take precedence.
 This only affects display, not permissions or saved messages. Use personal

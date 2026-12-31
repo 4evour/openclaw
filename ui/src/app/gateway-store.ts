@@ -320,12 +320,14 @@ export function createApplicationGateway(
       }
     } else if (event.event === "presence") {
       selfProfile.applyPresence(event.payload);
-    } else if (
+    }
+    if (
       (event.event === "sessions.changed" &&
         asOptionalRecord(event.payload)?.reason === "profile-identity") ||
-      (event.event === "config.changed" &&
-        (!snapshot.selfUser || snapshot.selfUser.id === GATEWAY_OWNER_PROFILE_ID) &&
-        affectsOwnerSenders(asOptionalRecord(event.payload)?.changedPaths))
+      ((!snapshot.selfUser || snapshot.selfUser.id === GATEWAY_OWNER_PROFILE_ID) &&
+        (event.event === "plugins.changed" ||
+          (event.event === "config.changed" &&
+            affectsOwnerSenders(asOptionalRecord(event.payload)?.changedPaths))))
     ) {
       selfProfile.invalidate();
       if (snapshot.selfUser?.ownerChannelSenders) {

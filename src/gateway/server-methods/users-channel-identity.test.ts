@@ -209,9 +209,15 @@ it("shows only explicitly scoped owner senders without a personal link", async (
       `discord:${"1".repeat(513)}`,
     ],
   };
-  await expect(resolveOwnerChannelSenders(config)).resolves.toEqual([identity]);
+  const resolve = (scope: string) =>
+    resolveOwnerChannelSenders(config, "gateway-owner", {
+      ...alice,
+      connect: gatewayConnect([scope]),
+    });
+  await expect(resolve("operator.read")).resolves.toBeUndefined();
+  await expect(resolve("operator.admin")).resolves.toContainEqual(identity);
   await changeCanonicalUserChannelIdentity("link", owner(alice), identity);
-  await expect(resolveOwnerChannelSenders(config)).resolves.toEqual([]);
+  await expect(resolve("operator.admin")).resolves.toEqual([]);
 });
 
 it("admits Discord messages by current role after browser linking without granting commands or permanent pairing", async ({
