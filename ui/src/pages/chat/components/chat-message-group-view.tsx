@@ -281,6 +281,19 @@ function GroupAvatar(props: {
 }) {
   const frame = () => props.frame;
   const options = () => frame().options;
+  const avatarSender = createMemo(() => {
+    const sender = frame().group.sender;
+    const id = sender?.displayProfileId;
+    if (!id || !frame().isOwnGroup) {
+      return sender;
+    }
+    return {
+      id,
+      identity: { type: "profile" as const, id },
+      name: options().userName ?? id,
+      profileAvatarUrl: options().userAvatar ?? undefined,
+    };
+  });
   const agentSenderId = () => {
     const identity = frame().group.sender?.identity;
     return identity?.type === "agent" ? identity.id : undefined;
@@ -305,11 +318,7 @@ function GroupAvatar(props: {
                 ? { name: options().userName ?? null, avatar: options().userAvatar ?? null }
                 : undefined
             }
-            sender={
-              frame().isOwnGroup && frame().group.sender?.displayProfileId
-                ? undefined
-                : frame().group.sender
-            }
+            sender={avatarSender()}
             channelAvatar={options().channelAvatar}
           />
         }
