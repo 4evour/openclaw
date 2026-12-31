@@ -123,6 +123,7 @@ const currentBranch = { sessionId, messages: [seed, user], sessionInfo: inputBra
 const progress = { stream: "usage", seq: 1, ts: 10, data: { outputTokens: 1 } };
 const delta = (content: string) => ({ state: "delta", message: { role: "assistant", content } });
 const capture = { sessionKey, sessionId, queueMode: "interrupt", offlineTarget: "captured" };
+const historyTimeout = () => Promise.reject(requestTimeout("chat.history"));
 const nextAck = { status: "started", runId: "next" };
 const final = { state: "final", message: savedReply };
 const remote = { ...page.items[0]!, state: "queued", queued: true } as const;
@@ -131,18 +132,20 @@ async function turn({ empty = false, ms = 0, status = "started", wait = false, t
   const { host, ...chat } = await live(sessionKey, empty ? { activeLeafEntryId: null } : undefined);
   Object.assign(host, { chatRunId: null, chatStream: null });
   const subscription = wait && Promise.withResolvers<{ key: string }>();
-  host.request.mockReturnValueOnce(subscription ? subscription.promise : { key: sessionKey });
-  const ready = syncSelectedSessionMessageSubscription(host);
-  let nextId = 0;
-  vi.stubGlobal("crypto", { randomUUID: () => (nextId++ ? "next-" + nextId : runId) });
-  useFakeClock();
   const sends = () => requestCalls(host.request, "chat.send").map(([, params]) => params);
-  host.request.mockResolvedValue(completed).mockImplementationOnce(async () => {
+  const send = async () => {
     chat.change("send");
     await vi.advanceTimersByTimeAsync(ms);
     expect.soft(chat.reads()).toHaveLength(0);
     return { status, runId };
-  });
+  };
+  const subscribe = subscription ? subscription.promise : { key: sessionKey };
+  const handlers = { "sessions.messages.subscribe": subscribe, "chat.send": send };
+  host.request.mockImplementation(makeRequestMock({ ...handlers, "chat.history": completed }));
+  const ready = syncSelectedSessionMessageSubscription(host);
+  let nextId = 0;
+  vi.stubGlobal("crypto", { randomUUID: () => (nextId++ ? "next-" + nextId : runId) });
+  useFakeClock();
   await handleSendChat(host, user.content);
   expect(sends()).toMatchObject([{ idempotencyKey: runId }]);
   const emit = (event: string, fields?: object) =>
@@ -155,8 +158,7 @@ async function turn({ empty = false, ms = 0, status = "started", wait = false, t
     await vi.advanceTimersByTimeAsync(elapsed);
     await observe();
     await (settle ? chat.settle() : vi.dynamicImportSettled());
-    expect(chat.reads()).toHaveLength(history);
-    expect(describe).toHaveBeenCalledTimes(probes);
+    expect([describe.mock.calls.length, chat.reads().length]).toEqual([probes, history]);
   };
   if (text) {
     chat.deliver();
@@ -192,8 +194,9 @@ it.each([false, true])("folds -15 ms and +30 s changes at turn end (peer: %s)", 
   emit("chat", { state: "final", runId: "other", message: seed });
   await check(64, 0);
   emit("chat", final);
+  await check(12, 0, 0, false);
   change("agent.input.settled", { ...idle, session: idle, clientRunId: runId });
-  await check(64, 1);
+  await check(52, 1);
   emit("chat", final);
   await check(64, 1);
   expect(host.chatMessages).toMatchObject(completed.messages);
@@ -221,13 +224,10 @@ async function pendingInterrupt({ empty = false, snapshot = "", text = "Change t
     subscription.resolve({ key: sessionKey });
     await vi.dynamicImportSettled();
   }
-  expect(await chat.ready).toBe(true);
-  expect([chat.sends().length, chat.reads().length]).toEqual([1, 1]);
+  expect([await chat.ready, chat.reads().length, host.chatMessage]).toEqual([true, 1, ""]);
   const branch = snapshot ? {} : { expectedLeafEntryId: empty ? null : "start" };
-  const original = { ...capture, text, ...branch };
-  const row = queued()[0]!;
-  expect(queued()).toMatchObject([original]);
-  expect(host.chatMessage).toBe("");
+  const { id, sendRunId } = queued()[0]!;
+  const original = { ...capture, text, ...branch, id, sendRunId };
   const expectDelivery = (leaf: string | null, finished = false) => {
     if (!leaf) {
       expect(chat.sends()).toHaveLength(1);
@@ -235,15 +235,18 @@ async function pendingInterrupt({ empty = false, snapshot = "", text = "Change t
     }
     const guard = finished ? { requireIdle: true } : { queueMode: "interrupt" };
     const target = { sessionKey, sessionId, expectedSessionId: sessionId };
-    const input = { message: text, idempotencyKey: row.sendRunId, expectedLeafEntryId: leaf };
+    const input = { message: text, idempotencyKey: sendRunId, expectedLeafEntryId: leaf };
     expect(chat.sends()).toMatchObject([{}, { ...guard, ...target, ...input }]);
     expect(chat.sends()[1]).not.toHaveProperty(finished ? "queueMode" : "requireIdle");
   };
-  return { host, ...chat, held, sending, queued, row, original, expectDelivery };
+  expectDelivery(null);
+  const retry = () => retryQueuedChatMessage(host, id, { source: "user" });
+  return { host, ...chat, held, sending, queued, original, expectDelivery, retry };
 }
 
-const snapshots = ["await", "started", "delta", "other leaf", "resubscribed", "ordinary delta"];
-it.each(snapshots)("requires a full subscribed Interrupt snapshot: %s", async (snapshot) => {
+const accepted = ["await", "started"];
+const stale = ["delta", "other leaf", "resubscribed", "timeout", "ordinary delta"];
+it.each([...accepted, ...stale])("checks a snapshot after live output: %s", async (snapshot) => {
   const { host, held, reads, ...chat } = await pendingInterrupt({ snapshot });
   expect(requestCalls(host.request, "sessions.messages.subscribe")).toHaveLength(1);
   expect(getChatHistoryLoadState(host).phase).toBe("in-flight");
@@ -253,13 +256,13 @@ it.each(snapshots)("requires a full subscribed Interrupt snapshot: %s", async (s
     expect(await syncSelectedSessionMessageSubscription(host)).toBe(true);
   }
   const info = snapshot === "other leaf" ? { ...active, activeLeafEntryId: "side" } : inputBranch;
-  const result = { ...currentBranch, deltaCursor: "stale", sessionInfo: info };
-  held.resolve(snapshot.endsWith("delta") ? { ...result, kind: "delta", messages: [] } : result);
+  const patch = snapshot.endsWith("delta") ? { kind: "delta", messages: [] } : {};
+  const result = { ...currentBranch, deltaCursor: "stale", sessionInfo: info, ...patch };
+  held.resolve(snapshot === "timeout" ? historyTimeout() : result);
   await chat.settle();
-  expect(host.chatStream).toBe("Live");
-  const valid = snapshot === "await" || snapshot === "started";
-  expect(await chat.sending).toBe(valid);
-  expect(reads()).toHaveLength(1);
+  expect([getChatHistoryLoadState(host).phase, host.chatStream]).toEqual(["committed", "Live"]);
+  const valid = accepted.includes(snapshot);
+  expect([await chat.sending, reads().length]).toEqual([valid, 1]);
   expect(reads()[0]?.[1]).not.toHaveProperty("cursor");
   expect(host.chatHistoryCursor?.cursor).not.toBe("stale");
   chat.expectDelivery(valid ? "input" : null);
@@ -280,11 +283,11 @@ it.each([
   ["refused", null],
 ] as const)("checks Interrupt again after automatic settings repair: %s", async (mode, change) => {
   const { host, held, sending, sends, expectDelivery } = await pendingInterrupt();
-  const config = { ...inputBranch, model: "sample", modelProvider: "openai" };
+  const model = { id: "sample", name: "sample", provider: "openai" };
+  const config = { ...inputBranch, model: model.id, modelProvider: model.provider };
   const row = { ...config, cyberAccessProgram: "daybreak_blue" as const };
   const entry = { ...config, cyberAccessProgram: "standard" as const };
   host.sessionsResult = sessionsResult([row], 10);
-  const model = { id: "sample", name: "sample", provider: "openai" };
   host.chatModelCatalog = [{ ...model, availableAccessPrograms: { cyber: ["standard"] } }];
   const repair = () => {
     expect.soft(sends()).toHaveLength(1);
@@ -303,7 +306,7 @@ it.each([
 });
 
 it("rechecks a timed-out Interrupt on Retry without losing the unsent text", async () => {
-  const { host, held, sending, queued, row, reads, expectDelivery } = await pendingInterrupt();
+  const { host, held, sending, queued, retry, reads, expectDelivery } = await pendingInterrupt();
   held.reject(requestTimeout("chat.history"));
   await vi.advanceTimersByTimeAsync(60_001);
   await sending;
@@ -311,10 +314,10 @@ it("rechecks a timed-out Interrupt on Retry without losing the unsent text", asy
   expect(queued()[0]?.sendError).toMatch(/couldn.t verify.*conversation.*retry/i);
   const before = reads().length;
   host.request.mockResolvedValueOnce(currentBranch);
-  const retry = () => retryQueuedChatMessage(host, row.id, { source: "user" });
-  await Promise.all([retry(), retry()]);
-  expect(host.chatQueuedEdit).toBeFalsy();
-  expect(reads()).toHaveLength(before + 1);
+  const verifying = Promise.all([loadChatHistory(host, { snapshot: {} }), retry(), retry()]);
+  expectDelivery(null);
+  await verifying;
+  expect([Boolean(host.chatQueuedEdit), reads().length]).toEqual([false, before + 1]);
   expectDelivery("input");
 });
 
@@ -337,10 +340,9 @@ it.each([
   ["shared answer", idle, [...replies, otherReply], "sibling", null],
   ["active sibling", active, [seed, user, otherReply], "sibling", null],
   ["unidentified", { ...active, activeRunIds: [] }, [seed, user], "input", null],
-  ["new draft", idle, [otherReply], "sibling", null],
 ] as const)("keeps Interrupt on its branch: %s", async (...[mode, info, rows, leaf, to, text]) => {
   const { host, ...chat } = await pendingInterrupt({ empty: mode === "first message", text });
-  const draft = mode === "new draft" ? "Next draft" : "";
+  const draft = mode === "sibling" ? "Next draft" : "";
   host.chatMessage = draft;
   const sessionInfo = { ...info, activeLeafEntryId: leaf };
   if (mode === "shared answer") {
@@ -348,13 +350,12 @@ it.each([
     chat.change("branch-switch", { ...sessionInfo, session: sessionInfo });
   }
   chat.held.resolve({ sessionId: info.sessionId, sessionInfo, messages: rows });
-  expect(await chat.sending).toBe(Boolean(to));
-  expect(host.chatMessage).toBe(draft);
+  expect([await chat.sending, host.chatMessage]).toEqual([Boolean(to), draft]);
   chat.expectDelivery(to, !info.hasActiveRun);
   if (mode.endsWith("settled")) {
     expect(host.chatQueue[0]?.sendError).toMatch(/not sent.*retry.*open.*review/i);
-    await retryQueuedChatMessage(host, chat.row.id, { source: "user" });
-    expect(host.chatQueuedEdit).toMatchObject({ id: chat.row.id, draftText: text });
+    await chat.retry();
+    expect(host.chatQueuedEdit).toMatchObject({ id: chat.original.id, draftText: text });
     chat.expectDelivery(null);
   } else if (!to) {
     const reason = mode === "unidentified" ? /verify/i : /conversation changed/i;
@@ -365,16 +366,16 @@ it.each([
 const fromSeed = ["start", "sibling", "replacement"].map((leaf) => ({ leaf, empty: false }));
 const fromEmpty = [null, "sibling"].map((leaf) => ({ leaf, empty: true }));
 it.each([...fromSeed, ...fromEmpty])("returns to $leaf (empty=$empty)", async ({ empty, leaf }) => {
-  const { host, held, sending, sends, queued, original } = await pendingInterrupt({ empty });
+  const { host, held, sending, original, ...chat } = await pendingInterrupt({ empty });
   const other = { sessionKey: "agent:main:other", currentSessionId: "other", chatRunId: null };
   Object.assign(host, { ...other, chatMessage: "New draft", chatQueue: [] });
   held.resolve(completed);
   expect(await sending).toBe(true);
-  expect(queued()).toMatchObject([original]);
+  chat.expectDelivery(null);
   await resumeStoredChatOutboxes(host);
   await resumeStoredChatOutboxes(host);
   expect(host.chatMessage).toBe("New draft");
-  expect(sends()).toHaveLength(1);
+  chat.expectDelivery(null);
   const target = leaf === "replacement" ? leaf : sessionId;
   Object.assign(host, { sessionKey, currentSessionId: target });
   const sessionInfo = { ...idle, sessionId: target, activeLeafEntryId: leaf };
@@ -383,18 +384,18 @@ it.each([...fromSeed, ...fromEmpty])("returns to $leaf (empty=$empty)", async ({
   chatOutboxOwner(host).syncHost(host);
   const row = host.chatQueue[0]!;
   expect(row).toMatchObject({ ...original, sendState: "held" });
-  expect(isMovableChatQueueItem(row)).toBe(false);
-  expect(shouldRenderQueuedSendInThread(row)).toBe(false);
-  await retryQueuedChatMessage(host, row.id, { source: "user" });
-  expect(updateQueuedMessageEdit(host, "Correction")).toBe(true);
-  await handleSendChat(host, "Correction", { resumeQueuedMessageEditId: row.id });
-  expect(sends()).toHaveLength(1);
-  expect(queued()).toMatchObject([{ ...original, text: "Correction", sendState: "held" }]);
+  expect(isMovableChatQueueItem(row) || shouldRenderQueuedSendInThread(row)).toBe(false);
+  await chat.retry();
+  const text = empty ? "/help deploy" : "Correction";
+  expect(updateQueuedMessageEdit(host, text)).toBe(true);
+  await handleSendChat(host, text, { resumeQueuedMessageEditId: row.id });
+  expect([host.chatError || host.chatQueuedEdit, chat.sends().length]).toEqual([null, 1]);
+  expect(chat.queued()).toMatchObject([{ ...original, text, sendState: "held", sendAttempts: 0 }]);
 });
 
 const receiptCases = ["refused", "found", "missing", "row 51", "quiet found", "quiet missing"];
 it.each(receiptCases)("checks only the original Interrupt delivery: %s", async (mode) => {
-  const { host, held, sending, original, row, ...chat } = await pendingInterrupt();
+  const { host, held, sending, original, ...chat } = await pendingInterrupt();
   const attempted = mode !== "refused";
   const details = { reason: "active-leaf-changed" };
   const refusal = gatewayRequestError("INVALID_REQUEST", "Branch changed", { details });
@@ -402,20 +403,20 @@ it.each(receiptCases)("checks only the original Interrupt delivery: %s", async (
   held.resolve(attempted ? currentBranch : completed);
   expect(await sending).toBe(attempted);
   await vi.dynamicImportSettled();
-  const { id, sendRunId } = row;
+  const { id, sendRunId } = original;
   expect(chat.sends()).toMatchObject([{}, { sessionId, idempotencyKey: sendRunId }]);
-  const kept = { ...original, sendRunId, sendAttempts: Number(attempted), sendState: "held" };
+  const kept = { ...original, sendState: "held", sendAttempts: Number(attempted) };
   const found = mode.endsWith("found") || mode === "row 51";
   const receipt = { runId: sendRunId, state: "consumed", consumedByEventId: "saved" };
-  const inputReceipts = found ? [receipt] : [];
+  const history = { ...currentBranch, inputReceipts: found ? [receipt] : [] };
   if (mode.startsWith("quiet")) {
     const snapshot = Promise.withResolvers<unknown>();
     host.request.mockReturnValueOnce(snapshot.promise);
     await chat.check(90_000, 2, 0, false);
     expect.soft(chat.queued()[0]?.sendError).toMatch(/delivery unconfirmed/i);
-    const retry = retryQueuedChatMessage(host, id, { source: "user" });
+    const retry = chat.retry();
     chat.emit("chat", delta("Live"));
-    snapshot.resolve({ ...currentBranch, inputReceipts });
+    snapshot.resolve(history);
     await retry;
     expect([host.chatStream, Boolean(host.chatQueuedEdit)]).toEqual(["Live", false]);
     expect(chat.queued()).toMatchObject(found ? [] : [kept]);
@@ -430,7 +431,7 @@ it.each(receiptCases)("checks only the original Interrupt delivery: %s", async (
     const items = Array.from({ length: 50 }, (_, i) => ({ ...remote, id: `i${i}`, runId: `${i}` }));
     applyChatPendingInputs(restored, { items, total: 50, queuedCount: 50 });
   }
-  restored.request.mockResolvedValue({ ...currentBranch, inputReceipts });
+  restored.request.mockResolvedValue(history);
   const before = reads().length;
   await retryQueuedChatMessage(restored, id, { source: "user" });
   expect(requestCalls(restored.request, "chat.send")).toEqual([]);
@@ -529,8 +530,7 @@ it.each(recoveries)("recovers only after confirmed settlement: %s", async (mode)
   const status = mode === "interrupted" ? "interrupted" : "done";
   describe.mockResolvedValue({ session: { ...idle, status } });
   const saved = { ...currentBranch, sessionInfo: mode === "unidentified" ? running : active };
-  const timeout = () => Promise.reject(requestTimeout("chat.history"));
-  host.request.mockImplementationOnce(mode === "timeout" ? timeout : () => saved);
+  host.request.mockImplementationOnce(mode === "timeout" ? historyTimeout : () => saved);
   await check(90_000, 1);
   expect(isChatBusy(host)).toBe(true);
   if (mode !== "missed final" && !retrySettlement) {
@@ -551,7 +551,7 @@ it.each(recoveries)("recovers only after confirmed settlement: %s", async (mode)
       emit("agent", progress);
       return completed;
     };
-    host.request.mockImplementationOnce(mode === "settlement timeout" ? timeout : activity);
+    host.request.mockImplementationOnce(mode === "settlement timeout" ? historyTimeout : activity);
     await check(30_000, 2, 1);
     expect(isChatBusy(host)).toBe(true);
   }
@@ -559,8 +559,7 @@ it.each(recoveries)("recovers only after confirmed settlement: %s", async (mode)
   const total = retrySettlement ? 3 : 2;
   await check(29_999, total - 1, attempts);
   await check(1, total, attempts + 1);
-  expect(isChatBusy(host)).toBe(false);
-  expect(host.chatMessages).toMatchObject(completed.messages);
+  expect([isChatBusy(host), host.chatMessages]).toMatchObject([false, replies]);
   await check(120_000, total, attempts + 1);
 });
 

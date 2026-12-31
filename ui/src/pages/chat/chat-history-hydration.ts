@@ -298,6 +298,7 @@ export async function hydrateChatHistory(
 ): Promise<ObservedChatHistoryResult | undefined> {
   const requests = chatHistoryRequests(state);
   const quiet = snapshot?.quiet ? requests.historyLoad : undefined;
+  const stale = (turn = requests.localTurn) => !turn || turn.read !== turn.activity;
   const startup = method === "chat.startup";
   const retry = requests.historyLoad.phase === "failed" ? requests.historyLoad : undefined;
   const pendingOwn = requests.ownInputLookup?.current() ? requests.ownInputLookup : undefined;
@@ -601,9 +602,7 @@ export async function hydrateChatHistory(
     const physical = historySessionId(runResponse);
     const info = quiet && runResponse.sessionInfo;
     const active = info && (info.hasActiveRun ?? isSessionRunStateActive(info));
-    const local = requests.localTurn;
-    const stale = !local || local.read !== local.activity;
-    if (quiet && (stale || (active && !info?.activeRunIds?.length))) {
+    if (quiet && (stale() || (active && !info?.activeRunIds?.length))) {
       setChatHistoryLoad(state, quiet);
       const receipts = response.inputReceipts?.filter(({ runId }) => inputRunIds.includes(runId));
       if (receipts?.length && physical && physical === state.currentSessionId) {
@@ -1001,6 +1000,9 @@ export async function hydrateChatHistory(
   async function fail(err: unknown): Promise<void> {
     if (!isCurrent() || (retainedHistory && isChatHistoryDenied(err) && !ownsTurn())) {
       return;
+    }
+    if (quiet && stale() && isRetryableChatReadError(err, method) && !isChatHistoryDenied(err)) {
+      return setChatHistoryLoad(state, quiet);
     }
     const missingReadScope = isMissingOperatorReadScopeError(err);
     if (missingReadScope) {

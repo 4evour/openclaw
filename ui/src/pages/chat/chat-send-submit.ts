@@ -96,6 +96,7 @@ import {
   type ChatSubmitGuard,
 } from "./chat-submit-guard.ts";
 import { attachmentBatchRejection } from "./components/chat-attachment-admission.ts";
+import { updateStoredChatComposerQueueItems } from "./composer-queue-persistence.ts";
 import { recordNonTranscriptInputHistory } from "./input-history.ts";
 import {
   captureOutboxPayloadOwner,
@@ -104,7 +105,11 @@ import {
   retireOutboxPayload,
 } from "./outbox-payloads.ts";
 import { foldPastedTextAttachments } from "./pasted-text-card.ts";
-import { activeQueuedMessageEdit, retireEditedQueuedMessageSource } from "./queued-message-edit.ts";
+import {
+  activeQueuedMessageEdit,
+  cancelQueuedMessageEdit,
+  retireEditedQueuedMessageSource,
+} from "./queued-message-edit.ts";
 import {
   chatFailureRunId,
   handleAbortChat,
@@ -252,6 +257,13 @@ async function submitChat(
   const inlineEdit = requestedEditId ? activeQueuedMessageEdit(host) : null;
   if (requestedEditId != null && inlineEdit?.id !== requestedEditId) {
     return undefined;
+  }
+  if (inlineEdit && isCapturedInterrupt(inlineEdit.source)) {
+    const { sessionKey, agentId, source: expected, draftText: text, mentions } = inlineEdit;
+    const patch = [{ expected, next: { ...expected, text, mentions, sendState: "held" as const } }];
+    const result = updateStoredChatComposerQueueItems(host, sessionKey, patch, agentId);
+    setChatError(host, result === "committed" ? null : t("chat.queue.editStorageFailed"));
+    return result === "committed" && cancelQueuedMessageEdit(host);
   }
   const editRevision = inlineEdit?.revision;
   const editIsCurrent = () =>
@@ -687,11 +699,8 @@ async function submitChat(
         host.chatQueue.some((item) => item.sendState === "waiting-reconnect"));
     const activeRunQueueMode =
       allowFollowUpDuringRun && !keepsOfflineOrder ? followUpMode : undefined;
-    const held = inlineEdit && isCapturedInterrupt(inlineEdit.source);
     const turn = activeRunQueueMode === "interrupt" ? localTurn(host) : undefined;
     const runId = !connectionBound && !recoveryRunId && turn?.deferred ? turn.runId : undefined;
-    const interrupted = runId ? { runId, branch } : undefined;
-    const capture = !intent && !recoveryRunId && (held || interrupted || !activeRunQueueMode);
     const queuedText = trimHumanMentions(quotedMessage, effectiveMentions);
     if (!queuedText.text && !attachments) {
       return false;
@@ -701,7 +710,7 @@ async function submitChat(
     const offlineTarget =
       inlineEdit?.source.offlineTarget === "captured"
         ? inlineEdit.source
-        : interrupted || (!host.connected && !connectionBound)
+        : !host.connected && !connectionBound
           ? { sessionId: submittedSessionId, expectedLeafEntryId }
           : undefined;
     let queued: ChatQueueItem = {
@@ -724,7 +733,7 @@ async function submitChat(
       ...(intent
         ? { intent, ...(host.currentSessionId ? { sessionId: host.currentSessionId } : {}) }
         : {}),
-      ...(offlineTarget?.sessionId && capture
+      ...(offlineTarget?.sessionId && !intent && !activeRunQueueMode && !recoveryRunId
         ? {
             sessionId: offlineTarget.sessionId,
             offlineTarget: "captured",
@@ -732,7 +741,7 @@ async function submitChat(
           }
         : {}),
       ...(intent && expectedLeafEntryId !== undefined ? { expectedLeafEntryId } : {}),
-      sendSubmittedAtMs: held || interrupted ? undefined : submittedAtMs,
+      sendSubmittedAtMs: submittedAtMs,
       ...admission.scope,
       // Editing preserves the source destination, including absent provenance on released records.
       routingSessionKey: inlineEdit
@@ -773,9 +782,10 @@ async function submitChat(
         (Boolean(intent) || (!keepsOfflineOrder && followUpMode !== "interrupt")),
     );
     queued.sendState = pendingSettings ? "waiting-model" : reconnectSafeQueuedSendState(host);
-    if (held) {
-      queued.queueMode = "interrupt";
-      queued.sendState = "held";
+    if (runId) {
+      const target = { sessionId: submittedSessionId ?? undefined, expectedLeafEntryId };
+      queued = { ...queued, ...target, offlineTarget: "captured", sendState: "held" };
+      delete queued.sendSubmittedAtMs;
     }
     const recovery = {
       ...clearComposer(
@@ -838,9 +848,6 @@ async function submitChat(
         true,
       );
     }
-    if (held) {
-      return true;
-    }
     retirePrivateChatFailure(host, admission.scope, supersededFailureRunId, inlineFailures);
     setChatError(host, null);
     registerControlUiSendTiming(sendRunId, submitStartedAtMs);
@@ -865,7 +872,7 @@ async function submitChat(
             ...recovery,
             userInitiated: true,
             refreshTarget,
-            interrupted,
+            interrupted: runId ? { runId, branch } : undefined,
             queueModePendingHistory: Boolean(activeRunQueueMode && awaitingInitialHistory),
             ...(allowActiveRunSend && !activeRunQueueMode ? { allowActiveRunSend: true } : {}),
             ...(expectedLeafEntryId !== undefined ? { expectedLeafEntryId } : {}),

@@ -145,7 +145,7 @@ export async function sendPreparedChatQueueItem(
             (refreshTarget && resolveChatRefreshSendLeaf(host, refreshTarget) === undefined)))
       ) {
         const ready = await waitForQueuedChatHistory(host, settledItem, queueSessionKey, options);
-        if (typeof ready === "string") {
+        if (ready === "storage-failed") {
           return ready;
         }
         if (!retryOwnerIsCurrent()) {
@@ -513,10 +513,9 @@ export async function sendPreparedChatQueueItem(
           return "failed";
         }
         const completed = ack.status === "ok";
-        if (turn && completed && requests.localTurn === turn) {
-          delete requests.localTurn;
-        } else if (turn) {
-          Object.assign(turn, { runId: ack.runId, acked: true });
+        if (turn && requests.localTurn === turn) {
+          const acknowledged = { runId: ack.runId, acked: true };
+          requests.localTurn = completed ? undefined : Object.assign(turn, acknowledged);
         }
         if (!completed && isVisible()) {
           if ((!host.chatRunId && !joinsSessionRun) || prepared.queueMode === "interrupt") {

@@ -444,6 +444,7 @@ async function drainStoredChatOutbox(
       (savedAttempt && !sameQueuedDeliveryVersion(item, savedAttempt)) ||
       (!freshItem && chatOutboxOwner(host).hasPendingSubmission(outbox, storedItem)) ||
       (item.sendState === "held" &&
+        !(freshItem && visible && lane.pendingOptions.get(item.id)?.interrupted) &&
         !(
           freshItem &&
           item.retryAbortedAttempt &&

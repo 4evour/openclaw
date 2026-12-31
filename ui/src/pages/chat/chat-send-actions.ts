@@ -261,13 +261,8 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     if (item.sendAttempts) {
       await loadChatHistory(host, { snapshot: { receipt: item.sendRunId }, deferBranches: true });
     } else if (review && runId && host.connected) {
-      const next = updateQueuedMessage(host, id, (row) => ({ ...row, sendState: "waiting-idle" }));
-      if (!next) {
-        return setChatError(host, chatOfflineQueueStorageError());
-      }
-      branch.delete(id);
       const target = { interrupted: { runId, branch }, routingSessionKey: host.sessionKey };
-      await deliverChatQueueItem(host, next, { ...target, userInitiated });
+      await deliverChatQueueItem(host, item, { ...target, userInitiated });
     } else if (review && !runId && beginQueuedMessageEdit(host, id) !== "started") {
       setChatError(host, t("chat.sendErrors.activeLeafChanged"));
     }
