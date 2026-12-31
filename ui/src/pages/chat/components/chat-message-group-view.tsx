@@ -55,6 +55,8 @@ import { MessageMeta } from "./chat-message-timestamp-view.tsx";
 import {
   NO_REPLY_LINE,
   resolveGroupReplyLine,
+  confirmedProfileSender,
+  presentReplyLine,
   resolveMessageReplyLine,
 } from "./chat-reply-attribution.ts";
 import { ReplyLineView, ReplyLineConnector } from "./chat-reply-attribution.tsx";
@@ -281,19 +283,9 @@ function GroupAvatar(props: {
 }) {
   const frame = () => props.frame;
   const options = () => frame().options;
-  const avatarSender = createMemo(() => {
-    const sender = frame().group.sender;
-    const id = sender?.displayProfileId;
-    if (!id || !frame().isOwnGroup) {
-      return sender;
-    }
-    return {
-      id,
-      identity: { type: "profile" as const, id },
-      name: options().userName ?? id,
-      profileAvatarUrl: options().userAvatar ?? undefined,
-    };
-  });
+  const avatarSender = createMemo(
+    () => confirmedProfileSender(frame().group.sender, options()) ?? frame().group.sender,
+  );
   const agentSenderId = () => {
     const identity = frame().group.sender?.identity;
     return identity?.type === "agent" ? identity.id : undefined;
@@ -410,11 +402,14 @@ function FramedMessage(props: { frame: MessageGroupFrame; item: GroupMessage; in
   const line = createMemo(() =>
     frame().normalizedRole === "assistant"
       ? NO_REPLY_LINE
-      : resolveMessageReplyLine(
-          prepared().source.normalizedMessage,
-          frame().options.resolveReplyPreview,
-          frame().options.userId,
-          frame().isPeerGroup || frame().group.replyShared,
+      : presentReplyLine(
+          resolveMessageReplyLine(
+            prepared().source.normalizedMessage,
+            frame().options.resolveReplyPreview,
+            frame().options.userId,
+            frame().isPeerGroup || frame().group.replyShared,
+          ),
+          frame().options,
         ),
   );
   const peerHoldsRow = () => frame().isPeerGroup && line().state !== "hidden";

@@ -11,8 +11,10 @@ import {
   listCanonicalUserChannelIdentities,
   readCanonicalUserChannelIdentityProfileId,
 } from "../../state/user-channel-identity-operations.js";
-import { setCanonicalUserPreferences } from "../../state/user-preferences.js";
-import { OWNER_CHANNEL_DISPLAY_KEY } from "../../state/user-preferences.validation.js";
+import {
+  getCanonicalUserPreferences,
+  setCanonicalUserPreferences,
+} from "../../state/user-preferences.js";
 import { ensureGatewayOwnerProfile, ensureProfileForEmail } from "../../state/user-profiles.js";
 import {
   createOpenClawTestState,
@@ -123,9 +125,9 @@ it("shows only the confirmed account as Shared Owner without linking its permiss
     },
   });
   const messages = [row("default"), row("other")];
-  expect(
-    await setCanonicalUserPreferences(profileId, { [OWNER_CHANNEL_DISPLAY_KEY]: [sender] }),
-  ).toMatchObject({ ok: false });
+  const legacy = { "chat.ownerChannelDisplay": [sender] };
+  expect(await setCanonicalUserPreferences(profileId, legacy)).toMatchObject({ ok: true });
+  expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
   const text = `link ${issueChannelLinkCode(target).code}`;
   expect(await tryRedeemChannelLinkCode(unlinked(text))).toMatchObject({
     reply: { text: expect.stringContaining("Shared Owner") },
@@ -143,6 +145,10 @@ it("shows only the confirmed account as Shared Owner without linking its permiss
   await changeCanonicalUserChannelIdentity("unlink", bob, sender);
   expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
   expect(messages[0]?.["__openclaw"]).not.toHaveProperty("senderDisplayProfileId");
+  expect((await getCanonicalUserPreferences(profileId))?.entries).toMatchObject(legacy);
+  expect(
+    await setCanonicalUserPreferences(profileId, { "chat.ownerChannelDisplay": "custom" }),
+  ).toMatchObject({ ok: true });
 });
 
 it("never re-links a sender that already belongs to another profile", async () => {

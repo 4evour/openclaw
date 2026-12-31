@@ -88,7 +88,12 @@ import {
   readAcknowledgedInitialRun,
 } from "./initial-turn-handoff-admission.ts";
 import { subscribeInitialTurnHandoff } from "./initial-turn-handoff.ts";
-import { applyChatCacheSnapshot, readChatSessionSnapshot } from "./session-message-cache.ts";
+import {
+  applyChatCacheSnapshot,
+  readChatSessionSnapshot,
+  retireCachedChannelDisplay,
+  hasChannelAuthor,
+} from "./session-message-cache.ts";
 import { closeSlot } from "./sidebar-layout.ts";
 
 const adoptedWorkContextAttachments = new WeakSet<object>();
@@ -514,15 +519,14 @@ export abstract class ChatPaneLifecycle extends ChatPaneSessionObservation {
           }
           if (
             reason === "profile-identity" &&
-            this.context.gateway.snapshot.selfUser?.id === GATEWAY_OWNER_PROFILE_ID &&
-            state.chatMessages.some((row) => {
-              const meta = asNonArrayRecord(asNonArrayRecord(row)["__openclaw"]);
-              return asNonArrayRecord(meta.senderIdentity).type === "observation";
-            })
+            this.context.gateway.snapshot.selfUser?.id === GATEWAY_OWNER_PROFILE_ID
           ) {
+            retireCachedChannelDisplay(state.chatMessagesBySession);
             chatHistoryRequests(state).retireOlderPages?.();
-            invalidateChatHistoryWindow(state);
-            void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
+            if (state.chatMessages.some(hasChannelAuthor)) {
+              invalidateChatHistoryWindow(state, true);
+              void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
+            }
           }
         }
         if (event.event === "sessions.changed" || event.event === "session.message") {

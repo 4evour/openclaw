@@ -725,6 +725,7 @@ it("retires older author display when the channel confirmation changes", async (
     seq: 100,
     senderDisplayProfileId: "gateway-owner",
   });
+  const refreshed = message("user", "Earlier", { id: "older", seq: 100 });
   const overlap = message("assistant", "Answer", { id: "shared", seq: 101 });
   const state = createState({ messages: [] });
   const page = { sessionInfo: historySession, totalMessages: 101, hasMore: true };
@@ -736,13 +737,19 @@ it("retires older author display when the channel confirmation changes", async (
       nextOffset: 2,
       deltaCursor: "before",
     })
-    .mockResolvedValueOnce({ ...page, messages: [overlap], olderCursor: "new", nextOffset: 1 });
+    .mockResolvedValueOnce({ ...page, messages: [overlap], olderCursor: "new", nextOffset: 1 })
+    .mockResolvedValueOnce({
+      ...page,
+      messages: [refreshed],
+      olderCursor: "refreshed",
+      nextOffset: 2,
+    });
   await loadChatHistory(state);
   expect(state.chatMessages).toHaveLength(2);
-  invalidateChatHistoryWindow(state);
+  invalidateChatHistoryWindow(state, true);
   await loadChatHistory(state, { fresh: true, supersedeInFlight: true });
-  expect(state.chatMessages).toEqual([overlap]);
-  expect(state.chatHistoryPagination).toMatchObject({ hasMore: true, olderCursor: "new" });
+  expect(state.chatMessages).toEqual([refreshed, overlap]);
+  expect(state.chatHistoryPagination).toMatchObject({ hasMore: true, olderCursor: "refreshed" });
 });
 
 it.each(["unrelated tip", "sequence-only overlap", "window reset"])(

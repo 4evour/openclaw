@@ -6,20 +6,20 @@ import {
 } from "../../packages/gateway-protocol/src/schema/users.js";
 import { decodeRequesterOrigin } from "../agents/requester-origin.js";
 import { readTranscriptSenderIdentity } from "../chat/sender-identity.js";
-import { readCanonicalUserChannelIdentityProfileId } from "../state/user-channel-identity-operations.js";
+import { KeyedAsyncQueue } from "../plugin-sdk/keyed-async-queue.js";
 import {
-  getCanonicalUserPreferences,
-  setCanonicalUserPreferences,
-} from "../state/user-preferences.js";
-import { OWNER_CHANNEL_DISPLAY_KEY } from "../state/user-preferences.validation.js";
+  readConfigMachineStateAsync,
+  writeConfigMachineStateAsync,
+} from "../state/config-machine-state-async.js";
+import { readCanonicalUserChannelIdentityProfileId } from "../state/user-channel-identity-operations.js";
 import { emitUserProfilesChanged } from "../state/user-profile-events.js";
 import type { UserChannelIdentity } from "../state/user-profiles.types.js";
 
+const displayKey = "gateway.sharedOwner.channelDisplay";
+const displayUpdates = new KeyedAsyncQueue();
+
 export async function readOwnerChannelDisplay(): Promise<UserChannelIdentity[]> {
-  const prefs = await getCanonicalUserPreferences(GATEWAY_OWNER_PROFILE_ID, [
-    OWNER_CHANNEL_DISPLAY_KEY,
-  ]);
-  const entries: unknown = prefs?.entries[OWNER_CHANNEL_DISPLAY_KEY];
+  const entries = await readConfigMachineStateAsync<unknown>(displayKey);
   return Array.isArray(entries)
     ? entries.filter((value): value is UserChannelIdentity =>
         Check(UserChannelIdentitySchema, value),
@@ -32,39 +32,29 @@ export async function updateOwnerChannelDisplay(
   senderId: string | null,
   assertCurrent?: () => void,
 ) {
-  const previous = await readOwnerChannelDisplay();
-  const next = previous.filter(
-    (entry) => entry.channelId !== channelId || entry.accountId !== accountId,
-  );
-  if (senderId === null && next.length === previous.length) {
-    return;
-  }
-  if (senderId !== null) {
-    const entry = { channelId, accountId, senderId };
-    if (
-      next.length !== previous.length ||
-      !Check(UserChannelIdentitySchema, entry) ||
-      (await readCanonicalUserChannelIdentityProfileId(entry))
-    ) {
-      throw new Error("This account is already linked or unavailable.");
+  return displayUpdates.enqueue(displayKey, async () => {
+    const previous = await readOwnerChannelDisplay();
+    const next = previous.filter(
+      (entry) => entry.channelId !== channelId || entry.accountId !== accountId,
+    );
+    if (senderId === null && next.length === previous.length) {
+      return;
     }
-    next.push(entry);
-  }
-  const result = await setCanonicalUserPreferences(
-    GATEWAY_OWNER_PROFILE_ID,
-    {
-      [OWNER_CHANNEL_DISPLAY_KEY]: next.length ? next : null,
-    },
-    {
-      expectedEntries: { [OWNER_CHANNEL_DISPLAY_KEY]: previous.length ? previous : null },
-      verifiedOwnerChannelDisplay: true,
-      assertCurrent,
-    },
-  );
-  if (!result?.ok) {
-    throw new Error("Channel accounts changed. Refresh your profile and try again.");
-  }
-  emitUserProfilesChanged();
+    if (senderId !== null) {
+      const entry = { channelId, accountId, senderId };
+      if (
+        next.length !== previous.length ||
+        !Check(UserChannelIdentitySchema, entry) ||
+        (await readCanonicalUserChannelIdentityProfileId(entry))
+      ) {
+        throw new Error("This account is already linked or unavailable.");
+      }
+      next.push(entry);
+    }
+    assertCurrent?.();
+    await writeConfigMachineStateAsync(displayKey, next);
+    emitUserProfilesChanged();
+  });
 }
 
 export function readOwnerChannelCandidate(value: unknown) {

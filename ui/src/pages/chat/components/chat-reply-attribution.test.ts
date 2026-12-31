@@ -101,6 +101,7 @@ function draw(
   );
   const options = {
     userId: viewerId,
+    userName: viewerId ? "Alex Morgan" : undefined,
     showReasoning: false,
     showToolCalls: false,
     avatarPlacement: "none" as const,
@@ -194,6 +195,7 @@ it("keeps an adjacent explicit reply to a confirmed channel message navigable", 
     replyShared: true,
     replyPreviousMessageId: "prompt",
   });
+  expect(row.querySelector(".chat-reply-attribution__name")?.textContent).toBe("Alex Morgan");
   expect(row.querySelector(".chat-reply-attribution__excerpt")).toBeNull();
   row.querySelector<HTMLButtonElement>("button")!.click();
   expect(onOpenReply).toHaveBeenCalledWith("prompt");

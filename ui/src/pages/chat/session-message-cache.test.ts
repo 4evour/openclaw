@@ -13,6 +13,7 @@ import {
   observeChatCache,
   readChatMessagesFromCache,
   readChatSessionSnapshot,
+  retireCachedChannelDisplay,
   type ChatMessageCache,
   type ChatSessionSnapshot,
 } from "./session-message-cache.ts";
@@ -633,4 +634,23 @@ describe("session message cache", () => {
     expect(read("two")).not.toBeNull();
     expect(read("three")).not.toBeNull();
   });
+});
+
+it("discards an inactive conversation with channel attribution without evicting other chats", () => {
+  const { cache, read, writeMessages } = createCacheContext();
+  writeMessages("home", [untimedMessage("user", "Web", { id: "local" })]);
+  writeMessages("other", [
+    untimedMessage("user", "Channel", {
+      id: "older",
+      senderIdentity: { type: "observation" },
+      senderDisplayProfileId: "gateway-owner",
+    }),
+  ]);
+  expect(read("other")).not.toBeNull();
+  const evict = vi.fn();
+  observeChatCache(cache, { delete: evict, write: vi.fn() });
+  retireCachedChannelDisplay(cache);
+  expect(read("other")).toBeNull();
+  expect(evict).toHaveBeenCalledWith(expect.any(String), "cache-eviction");
+  expect(read("home")).not.toBeNull();
 });

@@ -345,11 +345,12 @@ function clearHistoryCursor(state: ChatState, sessionKey: string, agentId?: stri
   );
 }
 
-export function invalidateChatHistoryWindow(state: ChatHistoryHost) {
+export function invalidateChatHistoryWindow(state: ChatHistoryHost, refreshAuthors = false) {
   const ownsConnection = captureChatConnectionOwner(state);
   const sessionKey = state.sessionKey;
   const agentId = resolveChatAgentId(state);
   chatHistoryRequests(state).windowReset = {
+    refreshAuthors,
     isCurrent: () =>
       ownsConnection() && state.sessionKey === sessionKey && resolveChatAgentId(state) === agentId,
   };

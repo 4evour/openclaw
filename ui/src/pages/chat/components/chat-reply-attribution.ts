@@ -21,6 +21,32 @@ export type ReplyLine = (
 
 export const NO_REPLY_LINE: ReplyLine = { state: "hidden" };
 
+type ReplyViewer = { userId?: string | null; userName?: string | null; userAvatar?: string | null };
+
+export function confirmedProfileSender(
+  sender: SenderIdentity | undefined,
+  viewer: ReplyViewer,
+): SenderIdentity | undefined {
+  const id = sender?.displayProfileId;
+  if (!id || id !== viewer.userId) {
+    return undefined;
+  }
+  return {
+    id,
+    identity: { type: "profile", id },
+    name: resolveLocalUserName({ name: viewer.userName }),
+    profileAvatarUrl: viewer.userAvatar ?? undefined,
+  };
+}
+
+export function presentReplyLine(line: ReplyLine, viewer: ReplyViewer): ReplyLine {
+  const sender = confirmedProfileSender(line.sender, viewer);
+  if (!sender) {
+    return line;
+  }
+  return line.explicitTarget || line.text ? { ...line, sender, name: sender.name } : NO_REPLY_LINE;
+}
+
 export function splitReplyName(name: string): { first: string; rest: string } {
   const match = /^(\S+)(\s.*)$/su.exec(name);
   return match ? { first: match[1]!, rest: match[2]! } : { first: name, rest: "" };

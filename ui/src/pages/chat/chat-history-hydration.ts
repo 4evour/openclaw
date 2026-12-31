@@ -639,7 +639,7 @@ export async function hydrateChatHistory(
     if (
       beforeReset &&
       !isHistoryCursor(response) &&
-      !requests.windowReset?.isCurrent() &&
+      (!requests.windowReset?.isCurrent() || requests.windowReset.refreshAuthors) &&
       heldSession &&
       fillHeldHistoryGap
     ) {

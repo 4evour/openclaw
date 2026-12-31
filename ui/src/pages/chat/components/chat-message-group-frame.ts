@@ -31,7 +31,11 @@ import {
   resolveMessageGroupSenderLabel,
 } from "./chat-message-sender.ts";
 import { extractGroupMeta } from "./chat-message-timestamp-view.tsx";
-import { NO_REPLY_LINE, resolveGroupReplyLine } from "./chat-reply-attribution.ts";
+import {
+  NO_REPLY_LINE,
+  presentReplyLine,
+  resolveGroupReplyLine,
+} from "./chat-reply-attribution.ts";
 
 registerChatMessageMetadataEnglish();
 
@@ -100,13 +104,7 @@ export function prepareMessageGroupFrame(
   const resolvedReply = opts.frameContent
     ? (opts.frameReplyLine ?? NO_REPLY_LINE)
     : resolveGroupReplyLine(group, opts.resolveReplyPreview);
-  const replyLine =
-    resolvedReply.sender?.displayProfileId &&
-    resolvedReply.sender.displayProfileId === opts.userId &&
-    !resolvedReply.explicitTarget &&
-    !resolvedReply.text
-      ? NO_REPLY_LINE
-      : resolvedReply;
+  const replyLine = presentReplyLine(resolvedReply, opts);
   const ownIdentity =
     group.sender?.identity ??
     (normalizedRole === "assistant"

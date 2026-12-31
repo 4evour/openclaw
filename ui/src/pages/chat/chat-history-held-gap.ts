@@ -576,6 +576,49 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   isCurrent: () => boolean,
   signal: AbortSignal,
 ): Promise<Tail> {
+  const reset = chatHistoryRequests(state).windowReset;
+  if (reset?.refreshAuthors && reset.isCurrent()) {
+    const start = retainedRawHistoryStart(state.chatHistoryPagination);
+    if (start === null) {
+      return tail;
+    }
+    const refreshed = { ...tail };
+    while (
+      refreshed.olderCursor &&
+      !refreshed.windowReset &&
+      isCurrent() &&
+      historySessionId(refreshed) === state.currentSessionId
+    ) {
+      const edge = retainedRawHistoryStart(resolveChatHistoryPagination(refreshed));
+      if (edge === null || edge <= start) {
+        break;
+      }
+      const older = await requestOlderChatHistoryPage(
+        client,
+        sessionKey,
+        requestAgentId,
+        { cursor: refreshed.olderCursor },
+        isCurrent,
+        signal,
+      );
+      const next = retainedRawHistoryStart(resolveChatHistoryPagination(older));
+      if (
+        older.windowReset ||
+        historySessionId(older) !== state.currentSessionId ||
+        next === null ||
+        next >= edge
+      ) {
+        break;
+      }
+      Object.assign(refreshed, {
+        messages: prependUniqueNativeMessages(older.messages ?? [], refreshed.messages ?? []),
+        hasMore: older.hasMore,
+        olderCursor: older.olderCursor,
+        nextOffset: older.nextOffset,
+      });
+    }
+    return refreshed;
+  }
   const cursor = heldHistoryGapCursor({
     result: tail,
     previousMessages: state.chatMessages,
