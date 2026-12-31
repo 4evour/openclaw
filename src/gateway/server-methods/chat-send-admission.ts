@@ -520,7 +520,11 @@ export async function admitChatSend(
             sessionId: admittedSessionId,
             sessionKeys: [sessionKey],
           }) === undefined &&
-          !isChatSendSessionAwaitingResult(session, latestEntry);
+          !isChatSendSessionAwaitingResult(
+            session,
+            latestEntry,
+            readQueuedChatInputAdmission(clientRunId)?.target.acceptedAt,
+          );
         if (p.requireIdle && !idleForInput) {
           throw new Error(CHAT_SESSION_BUSY);
         }

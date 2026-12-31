@@ -244,6 +244,62 @@ it.for([
   }
 });
 
+it("runs a new message in an idle chat while an earlier one is paused", async () => {
+  const fixture = await createFixture({ active: false, preserveContent: true });
+  const { scope, params } = fixture;
+  await initializeSessionReadContext(fixture.context);
+  const dispatchActual = await loadRealChatDispatch();
+  const config = steeringConfig(fixture);
+  const ran: string[] = [];
+  dispatchInboundMessageMock.mockImplementation((raw: unknown) =>
+    dispatchActual({ ...(raw as DispatchParams), cfg: config }),
+  );
+  runtime.execute.mockReset().mockImplementation(async (turn) => {
+    const runId = await recordInput(turn);
+    ran.push(runId);
+    return successfulChatTurn(runId, "Answered.");
+  });
+  const send = (id: string) =>
+    fixture.send(undefined, undefined, {
+      ...params,
+      queueMode: "followup",
+      idempotencyKey: id,
+      message: `Message ${id}`,
+    });
+  try {
+    await patchSessionEntryCore(scope, () => ({ status: undefined }));
+    const command = createProcessSessionFixture({ id: "pausing-command", backgrounded: true });
+    Object.assign(command, {
+      agentId: scope.agentId,
+      sessionKey: scope.sessionKey,
+      scopeKey: scope.sessionKey,
+    });
+    addSession(command);
+    void markProcessAwaitedByYield(command, "yielded-run");
+    await send("paused-message");
+    await vi.waitFor(() =>
+      expect(isRpcSourceQueued(rpcSourceTesting.get("paused-message"))).toBe(true),
+    );
+    const [item] = (await listSessionPendingInputs(scope)).items;
+    const paused = expectDefined(item, "paused message");
+    await patchSessionEntryCore(scope, () => ({ queuePausedAt: paused.acceptedAt }));
+    markExited(command, 0, null, "completed");
+    beginNotifyOnExit(command);
+    settleNotifyOnExit(command);
+    deleteSession(command.id);
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(paused.acceptedAt));
+    await send("new-message");
+    const mailbox = rpcSourceTesting.get("paused-message")!.input.mailbox;
+    await vi.waitFor(() => expect(ran).toEqual(["new-message"]), 5_000);
+    await patchSessionEntryCore(scope, () => ({ queuePausedAt: undefined }));
+    mailbox.wake();
+    await vi.waitFor(() => expect(ran).toEqual(["new-message", "paused-message"]), 5_000);
+  } finally {
+    clearFixtureQueues(fixture);
+    await fixture.cleanup();
+  }
+});
+
 it("still knows what an Incognito chat waits for after the sending request has ended", async () => {
   await using fixture = await createFixture({ active: false, storage: "memory" });
   fixture.params.queueMode = "followup";

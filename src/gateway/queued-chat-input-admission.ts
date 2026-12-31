@@ -13,6 +13,7 @@ type QueuedChatInputTarget = {
   runId: string;
   message: PersistedUserTurnMessage;
   requestHash: string;
+  acceptedAt?: number;
 };
 
 type QueuedChatInputAdmission = {

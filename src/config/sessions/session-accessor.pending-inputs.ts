@@ -155,6 +155,7 @@ function ownerReceipt(
         : "queued";
     },
     inputId: queuedReplay ? owner.transcriptInputId : owner.inputId,
+    acceptedAt: owner.acceptedAt,
     message,
     run: (operation) => runWithSessionPendingInput(owner, operation),
     runAsync: async <T>(operation: () => T): Promise<Awaited<T>> => {
@@ -899,6 +900,7 @@ async function stagePreparedPendingInput(
             owner = {
               ...ownerScope,
               inputId: staged.input_id,
+              acceptedAt: staged.accepted_at,
               preparePendingClaim:
                 "preparePendingClaim" in store ? store.preparePendingClaim : undefined,
               transcriptInputId: staged.input_id,

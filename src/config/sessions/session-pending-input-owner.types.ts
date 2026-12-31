@@ -13,6 +13,7 @@ export type SessionPendingInputOwner = Omit<
   sessionActor?: SessionActorStorageBinding;
   requesterOrigin?: RequesterOrigin;
   workerDatabasePath: string;
+  acceptedAt?: number;
   config?: OpenClawConfig;
   assertCurrent: () => void;
   assertReadCurrent: () => void | Promise<void>;

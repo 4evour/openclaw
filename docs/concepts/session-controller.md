@@ -30,16 +30,16 @@ A heartbeat is skipped while other work is active in the session.
 
 ## Stop semantics
 
-| What you use                                    | Active run                            | Waiting messages                               | Subagents                                |
-| ----------------------------------------------- | ------------------------------------- | ---------------------------------------------- | ---------------------------------------- |
-| `/stop` in a channel                            | Stops                                 | All canceled                                   | Stopped                                  |
-| `chat.abort` without a run ID, or `/acp cancel` | Stops                                 | All canceled                                   | Children of the stopped runs are stopped |
-| `sessions.abort` with only a session key        | Stops                                 | Kept, unless you pass `clearQueued: true`      | All stopped                              |
-| Abort with one run ID                           | Stops only if that run is active      | Only that message is canceled, if it is queued | That turn's subagents are stopped        |
-| Canceling a Talk voice session                  | Stops                                 | Kept                                           | That turn's subagents are stopped        |
-| `/queue interrupt`                              | Stops                                 | Kept                                           | Kept                                     |
-| Gateway restart                                 | Stops, then resumes after the restart | Kept                                           | Stopped; they resume on their own        |
-| Losing operator access                          | Stops                                 | That operator's waiting messages are canceled  | Kept                                     |
+| What you use                                    | Active run                            | Waiting messages                                                                | Subagents                                |
+| ----------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------- |
+| `/stop` in a channel                            | Stops                                 | All canceled                                                                    | Stopped                                  |
+| `chat.abort` without a run ID, or `/acp cancel` | Stops                                 | All canceled                                                                    | Children of the stopped runs are stopped |
+| `sessions.abort` with only a session key        | Stops                                 | Kept, unless you pass `clearQueued: true`. Held if you pass `pauseQueued: true` | All stopped                              |
+| Abort with one run ID                           | Stops only if that run is active      | Only that message is canceled, if it is queued                                  | That turn's subagents are stopped        |
+| Canceling a Talk voice session                  | Stops                                 | Kept                                                                            | That turn's subagents are stopped        |
+| `/queue interrupt`                              | Stops                                 | Kept                                                                            | Kept                                     |
+| Gateway restart                                 | Stops, then resumes after the restart | Kept                                                                            | Stopped; they resume on their own        |
+| Losing operator access                          | Stops                                 | That operator's waiting messages are canceled                                   | Kept                                     |
 
 - The first five actions run the `command:stop` hook once.
 - Stopping subagents affects background subagents only. A child session that you opened as its own chat keeps running until you stop it there.

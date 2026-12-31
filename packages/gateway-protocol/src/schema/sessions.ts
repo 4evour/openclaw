@@ -372,6 +372,12 @@ export const SessionsAbortParamsSchema = closedObject({
   runId: Type.Optional(NonEmptyString),
   agentId: Type.Optional(NonEmptyString),
   clearQueued: Type.Optional(Type.Boolean()),
+  pauseQueued: Type.Optional(
+    Type.Boolean({
+      description:
+        "Hold the messages already waiting in this session until sessions.patch sets queuePaused to false.",
+    }),
+  ),
   userInitiated: Type.Optional(Type.Boolean()),
 });
 

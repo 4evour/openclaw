@@ -173,6 +173,10 @@ export function applySessionPatchLifecycleFlags(params: {
     }
   }
 
+  if (patch.queuePaused === false) {
+    delete next.queuePausedAt;
+  }
+
   if ("unread" in patch) {
     if (patch.unread === true) {
       next.markedUnreadAt = Math.max(now, (existingEntry?.markedUnreadAt ?? 0) + 1);

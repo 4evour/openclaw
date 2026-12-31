@@ -582,8 +582,10 @@ export function createChatSendWorkAdmission(params: {
 export function isChatSendSessionAwaitingResult(
   { cfg, agentId, sessionKey, storePath, physicalStorePath }: PreparedChatSendSession,
   entry: InternalSessionEntry | undefined,
+  acceptedAt: number | undefined,
 ): boolean {
   return (
+    (acceptedAt !== undefined && acceptedAt <= (entry?.queuePausedAt ?? 0)) ||
     readBackgroundProcessActivity(
       prepareGatewaySessionBackgroundProcessScope({ cfg, key: sessionKey, agentId, entry }),
     ).waiting ||

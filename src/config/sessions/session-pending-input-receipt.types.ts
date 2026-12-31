@@ -7,6 +7,7 @@ export type SessionPendingInputState = "queued" | "interrupted" | "cancelled";
 export type SessionPendingInputReceipt = {
   state: "queued" | "consumed";
   inputId: string;
+  acceptedAt?: number;
   message: PersistedUserTurnMessage;
   run: <T>(operation: () => T) => T;
   runAsync?: <T>(operation: () => T) => Promise<Awaited<T>>;

@@ -14,6 +14,8 @@ import {
 } from "../../agents/embedded-agent-runner/runs.js";
 import { captureDormantSubagentStop } from "../../agents/subagents/dormant-stop.js";
 import { isConfiguredSessionStoreAgentId } from "../../config/sessions.js";
+import { patchSessionEntryCore } from "../../config/sessions/session-accessor.sqlite-entry.js";
+import { sessionEntryCommitGuardOptions } from "../../config/sessions/session-source-authority.js";
 import { composeSessionSourceAssertion } from "../../config/sessions/session-source-authority.js";
 import { resolveExistingAgentSessionStoreTargetsAsync } from "../../config/sessions/targets-runtime.js";
 import {
@@ -481,6 +483,14 @@ export const sessionAbortHandlers: GatewayRequestHandlers = {
         }
       }
     };
+    if (p.pauseQueued && loadedSession) {
+      await patchSessionEntryCore(
+        { agentId: targetAgentId, sessionKey: canonicalKey, storePath: loadedSession.storePath },
+        (current) =>
+          current.sessionId === persistedSessionId ? { queuePausedAt: Date.now() } : null,
+        { preserveActivity: true, ...sessionEntryCommitGuardOptions(assertAbortCurrent) },
+      );
+    }
     const dormant = captureDormantSubagentStop({
       sessionKey: canonicalKey,
       agentId: targetAgentId,

@@ -278,6 +278,11 @@ A session belongs to the group in its `category`.
 
 These do not stop an interactive child chat. Stop that chat itself.
 
+Add `pauseQueued: true` to `sessions.abort` to hold the messages already waiting in the session.
+Messages sent later still run. The session row carries `queuePausedAt`: every queued input accepted
+at or before that time is held, also after a Gateway restart. To run them in their original order,
+call `sessions.patch` with `queuePaused: false`.
+
 `aborted: true` means something was cancelled, including queued input. `runIds` can be empty and
 `abortedRunId` can be `null`. If the run had already finished, `status` is `"no-active-run"`.
 

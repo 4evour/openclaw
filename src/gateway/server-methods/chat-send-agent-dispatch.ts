@@ -290,7 +290,11 @@ function dispatchChatInScope(params: StartChatDispatchParams): Promise<void> {
           storePath,
           key: sessionKey,
         })?.entry ?? waitingEntry;
-      return isChatSendSessionAwaitingResult(session, waitingEntry);
+      return isChatSendSessionAwaitingResult(
+        session,
+        waitingEntry,
+        getUserTurnTranscriptAdmissionOwner(userTurnRecorder)?.pendingInput()?.acceptedAt,
+      );
     });
   const {
     emit: emitServerTiming,
