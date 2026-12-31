@@ -14,6 +14,7 @@ import { t } from "../../i18n/index.ts";
 import { registerChatComposerEnglish } from "../../i18n/locales/en-chat-composer.ts";
 import { registerChatGoalsEnglish } from "../../i18n/locales/en-chat-goals.ts";
 import { registerMcpEnglish } from "../../i18n/locales/en-mcp.ts";
+import { isCapturedInterrupt } from "../../lib/chat/chat-queue-order.ts";
 import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
 import { canSubmitBeforeChatHistory, parseSlashCommand } from "../../lib/chat/commands.ts";
 import { extractCompanionCommandQuestion } from "../../lib/chat/companion-question.ts";
@@ -46,6 +47,7 @@ import {
 import {
   getChatRefreshSendTarget,
   isInitialChatHistoryUnavailable,
+  localHistoryTurn,
   setChatError,
 } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
@@ -681,8 +683,12 @@ async function submitChat(
       !inlineEdit &&
       (reconnectSafeQueuedSendState(host) === "waiting-reconnect" ||
         host.chatQueue.some((item) => item.sendState === "waiting-reconnect"));
+    const held = inlineEdit && isCapturedInterrupt(inlineEdit.source);
     const activeRunQueueMode =
-      allowFollowUpDuringRun && !keepsOfflineOrder ? followUpMode : undefined;
+      allowFollowUpDuringRun && !keepsOfflineOrder && !held ? followUpMode : undefined;
+    const turn = activeRunQueueMode === "interrupt" ? localHistoryTurn(host) : undefined;
+    const interrupted =
+      !connectionBound && !recoveryRunId && turn?.deferred ? turn.runId : undefined;
     const queuedText = trimHumanMentions(quotedMessage, effectiveMentions);
     if (!queuedText.text && !attachments) {
       return false;
@@ -710,6 +716,9 @@ async function submitChat(
       sendAttempts: 0,
       sendRunId,
       ...(refreshTarget?.history.sessionId ? { sessionId: refreshTarget.history.sessionId } : {}),
+      ...(interrupted && submittedSessionId
+        ? { sessionId: submittedSessionId, expectedLeafEntryId, offlineTarget: "captured" as const }
+        : {}),
       ...(supersededFailureRunId ? { supersededFailureRunId } : {}),
       ...(activeRunQueueMode ? { queueMode: activeRunQueueMode } : {}),
       ...(intent
@@ -723,7 +732,7 @@ async function submitChat(
           }
         : {}),
       ...(intent && expectedLeafEntryId !== undefined ? { expectedLeafEntryId } : {}),
-      sendSubmittedAtMs: submittedAtMs,
+      sendSubmittedAtMs: held || interrupted ? undefined : submittedAtMs,
       ...admission.scope,
       // Editing preserves the source destination, including absent provenance on released records.
       routingSessionKey: inlineEdit
@@ -764,6 +773,10 @@ async function submitChat(
         (Boolean(intent) || (!keepsOfflineOrder && followUpMode !== "interrupt")),
     );
     queued.sendState = pendingSettings ? "waiting-model" : reconnectSafeQueuedSendState(host);
+    if (held) {
+      queued.queueMode = "interrupt";
+      queued.sendState = "held";
+    }
     const recovery = {
       ...clearComposer(
         rawParsedCommand ? "annotations" : keepsReference ? "references" : "none",
@@ -825,6 +838,9 @@ async function submitChat(
         true,
       );
     }
+    if (held) {
+      return true;
+    }
     retirePrivateChatFailure(host, admission.scope, supersededFailureRunId, inlineFailures);
     setChatError(host, null);
     registerControlUiSendTiming(sendRunId, submitStartedAtMs);
@@ -849,6 +865,7 @@ async function submitChat(
             ...recovery,
             userInitiated: true,
             refreshTarget,
+            interrupted,
             queueModePendingHistory: Boolean(activeRunQueueMode && awaitingInitialHistory),
             ...(allowActiveRunSend && !activeRunQueueMode ? { allowActiveRunSend: true } : {}),
             ...(expectedLeafEntryId !== undefined ? { expectedLeafEntryId } : {}),

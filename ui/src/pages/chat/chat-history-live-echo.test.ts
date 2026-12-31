@@ -2,26 +2,35 @@
 
 import { GatewayProtocolRequestTimeoutError as Timeout } from "@openclaw/gateway-client/browser";
 import { expect, it, vi } from "vitest";
+import { isMovableChatQueueItem } from "../../lib/chat/chat-queue-order.ts";
 import { listStoredChatOutboxes } from "../../lib/chat/outbox-store-projection.ts";
 import { sessionsResult } from "../../lib/sessions/session-capability.test-support.ts";
 import { useFakeClock } from "../../test-helpers/fake-clock.ts";
+import { gatewayRequestError } from "../../test-helpers/gateway-errors.test-support.ts";
+import { reloadChatDocumentStorage } from "./chat-delivery-attachments.test-support.ts";
 import { getChatHistoryLoadState } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import { requestCalls } from "./chat-host.test-support.ts";
+import { chatOutboxOwner } from "./chat-outbox-owner.ts";
 import {
   makeChatPageHost,
   page,
   sessionId,
   sessionKey,
 } from "./chat-pending-inputs.test-support.ts";
-import { applyChatPendingInputs } from "./chat-pending-inputs.ts";
+import { applyChatPendingInputs, getChatPendingInputs } from "./chat-pending-inputs.ts";
+import { shouldRenderQueuedSendInThread } from "./chat-progress.ts";
 import { holdProviderReviewQueuedInputs } from "./chat-provider-review.ts";
-import { updateQueuedMessage } from "./chat-queue.ts";
-import { retryQueuedChatMessage } from "./chat-send-actions.ts";
+import { enqueueChatMessage, updateQueuedMessage } from "./chat-queue.ts";
+import { checkQuietRunHistory } from "./chat-quiet-run.runtime.ts";
+import { resumeStoredChatOutboxes, retryQueuedChatMessage } from "./chat-send-actions.ts";
 import { handleSendChat } from "./chat-send-submit.ts";
 import { chatQueueCleanupError as cleanupError } from "./chat-send-support.ts";
 import { handlePageGatewayEvent } from "./chat-state-events.test-support.ts";
+import { renderedTranscript } from "./chat-state.test-support.ts";
 import { useChatSendBrowserFixture } from "./outbox-browser.test-support.ts";
+import { updateQueuedMessageEdit } from "./queued-message-edit.ts";
+import { isChatBusy } from "./run-lifecycle.ts";
 import { setChatHistoryCursor } from "./session-message-cache.ts";
 
 const runId = "train";
@@ -33,7 +42,7 @@ const user = {
 };
 useChatSendBrowserFixture();
 
-async function live(selectedKey = sessionKey, branch?: { activeLeafEntryId: string }) {
+async function live(selectedKey = sessionKey, branch?: { activeLeafEntryId: string | null }) {
   const active = {
     sessionKey: selectedKey,
     sessionId,
@@ -56,7 +65,7 @@ async function live(selectedKey = sessionKey, branch?: { activeLeafEntryId: stri
     requestHandlers: {
       "chat.history": {
         sessionId,
-        messages: [seed],
+        messages: branch?.activeLeafEntryId === null ? [] : [seed],
         sessionInfo,
         deltaCursor: "from-start",
         pendingInputs,
@@ -97,6 +106,500 @@ async function live(selectedKey = sessionKey, branch?: { activeLeafEntryId: stri
   const reads = () => requestCalls(host.request, "chat.history");
   return { host, deliver, change, settle, reads };
 }
+
+const savedReply = { role: "assistant", content: "Now", __openclaw: { id: "end", seq: 3, runId } };
+const idle = {
+  key: sessionKey,
+  kind: "direct" as const,
+  sessionId,
+  lastRunId: runId,
+  status: "done" as const,
+  hasActiveRun: false,
+  activeRunIds: [],
+  updatedAt: 5,
+};
+const completed = { messages: [seed, user, savedReply], sessionId, sessionInfo: idle };
+
+async function localTurn(empty = false) {
+  const chat = await live(sessionKey, empty ? { activeLeafEntryId: null } : undefined);
+  const { host, change } = chat;
+  host.chatRunId = null;
+  host.chatStream = null;
+  host.chatSessionMessageSubscription = { key: sessionKey };
+  host.chatSessionMessageSubscriptionRequestedKey = sessionKey;
+  let nextId = 0;
+  vi.stubGlobal("crypto", {
+    randomUUID: vi.fn(() => `next-${++nextId}`).mockReturnValueOnce(runId),
+  });
+  useFakeClock();
+  const sent = Promise.withResolvers<unknown>();
+  const ack = Promise.withResolvers<unknown>();
+  host.request.mockImplementationOnce((method, params) => {
+    sent.resolve([method, params]);
+    change("send");
+    return ack.promise;
+  });
+  const sending = handleSendChat(host, user.content);
+  expect(await sent.promise).toMatchObject(["chat.send", { idempotencyKey: runId }]);
+  host.request.mockResolvedValue(completed);
+  const accept = async (status = "started") => {
+    ack.resolve({ status, runId });
+    await sending;
+  };
+  const finish = async (id = runId, settled = false) => {
+    const message = id === runId ? savedReply : seed;
+    const payload = { sessionKey, runId: id, state: "final", message };
+    handlePageGatewayEvent(host, { type: "event", event: "chat", payload });
+    if (settled) {
+      change("agent.input.settled", { ...idle, session: idle, clientRunId: id });
+    }
+    await vi.advanceTimersByTimeAsync(64);
+    await chat.settle();
+  };
+  return { ...chat, accept, finish };
+}
+
+it("folds the change 15 ms before acknowledgment and 30 s repeats into one terminal read", async () => {
+  const { host, change, reads, finish, accept } = await localTurn();
+  await vi.advanceTimersByTimeAsync(15);
+  expect(reads()).toHaveLength(0);
+  await accept();
+  expect(host.chatRunId).toBe(runId);
+  change("agent.run.started");
+  await vi.advanceTimersByTimeAsync(30_000);
+  change("agent.input.queued");
+  await finish("other");
+  expect(reads()).toHaveLength(0);
+  await finish(runId, true);
+  await finish();
+  expect(reads()).toHaveLength(1);
+  expect(host.chatMessages).toMatchObject(completed.messages);
+});
+
+it("publishes live input immediately and recovers a second client's queued message at turn end", async () => {
+  const { host, change, deliver, reads, accept, finish } = await localTurn();
+  await accept();
+  deliver();
+  expect(host.chatMessages).toMatchObject([seed, user]);
+  change("agent.input.queued");
+  const remote = {
+    ...page.items[0],
+    state: "queued",
+    queued: true,
+    runId: "another",
+    id: "remote",
+  };
+  host.request.mockResolvedValue({
+    ...completed,
+    pendingInputs: { items: [remote], total: 1, queuedCount: 1 },
+  });
+  expect(reads()).toHaveLength(0);
+  await finish();
+  expect(reads()).toHaveLength(1);
+  expect(getChatPendingInputs(host)?.page.items).toMatchObject([remote]);
+});
+
+async function pendingInterrupt(empty = false) {
+  const { host, accept, reads } = await localTurn(empty);
+  await accept();
+  const held = Promise.withResolvers<unknown>();
+  host.request.mockImplementation((method) =>
+    method === "chat.history" ? held.promise : { status: "started", runId: "next" },
+  );
+  const sends = () => requestCalls(host.request, "chat.send").map(([, params]) => params);
+  const queued = () => listStoredChatOutboxes(host).flatMap(({ queue }) => queue);
+  host.chatMessage = "Change trains";
+  const sending = handleSendChat(host, undefined, { followUpMode: "interrupt" });
+  await vi.dynamicImportSettled();
+  expect.soft(sends()).toHaveLength(1);
+  expect.soft(reads()).toHaveLength(1);
+  const original = {
+    sessionKey,
+    sessionId,
+    text: "Change trains",
+    queueMode: "interrupt",
+    offlineTarget: "captured",
+    expectedLeafEntryId: empty ? null : "start",
+  };
+  expect(queued()).toMatchObject([original]);
+  expect(host.chatMessage).toBe("");
+  return { host, held, sending, queued, sends, original };
+}
+
+const otherReply = { ...savedReply, __openclaw: { id: "sibling", seq: 4, runId: "other" } };
+const later = { ...savedReply, __openclaw: { id: "later", seq: 4, runId: "other" } };
+const active = {
+  key: sessionKey,
+  kind: "direct" as const,
+  sessionId,
+  updatedAt: 10,
+  status: "running" as const,
+  hasActiveRun: true,
+  activeRunIds: [runId],
+};
+
+it.each([
+  ["active", active, [seed, user], "input", "input"],
+  ["first message", active, [user], "input", "input"],
+  ["replacement", { ...active, sessionId: "replacement" }, [seed, user], "input", null],
+  ["another run", { ...active, activeRunIds: ["other"] }, [seed, user], "input", null],
+  ["appended", idle, [...completed.messages, later], "later", "end"],
+  ["sibling", idle, [otherReply], "sibling", null],
+  ["shared input", idle, [seed, user, otherReply], "sibling", null],
+  ["active sibling", active, [seed, user, otherReply], "sibling", null],
+  ["unidentified", { ...active, activeRunIds: [] }, [seed, user], "input", null],
+  ["new draft", idle, [otherReply], "sibling", null],
+] as const)("keeps Interrupt on its branch: %s", async (mode, info, messages, leaf, anchor) => {
+  const { host, held, sending, sends, queued, original } = await pendingInterrupt(
+    mode === "first message",
+  );
+  const draft = mode === "new draft" ? "Next draft" : "";
+  host.chatMessage = draft;
+  const sessionInfo = { ...info, activeLeafEntryId: leaf };
+  held.resolve({ sessionId: info.sessionId, sessionInfo, messages });
+  expect(await sending).toBe(Boolean(anchor));
+  expect(host.chatMessage).toBe(draft);
+  if (!anchor) {
+    expect(sends()).toHaveLength(1);
+    expect(queued()).toMatchObject([{ ...original, sendState: "held" }]);
+    return;
+  }
+  const guard = info.hasActiveRun ? { queueMode: "interrupt" } : { requireIdle: true };
+  expect(sends()).toHaveLength(2);
+  expect(sends()[1]).toMatchObject({
+    ...guard,
+    sessionKey,
+    sessionId,
+    expectedSessionId: sessionId,
+    message: original.text,
+    expectedLeafEntryId: anchor,
+  });
+  if (!info.hasActiveRun) {
+    expect(sends()[1]).not.toHaveProperty("queueMode");
+  }
+});
+
+it.each([
+  [false, "start"],
+  [false, "sibling"],
+  [true, null],
+  [true, "sibling"],
+  [false, "replacement"],
+] as const)("holds Interrupt after navigation (empty=%s, returning to %s)", async (empty, leaf) => {
+  const { host, held, sending, sends, queued, original } = await pendingInterrupt(empty);
+  Object.assign(host, {
+    sessionKey: "agent:main:other",
+    currentSessionId: "other",
+    chatMessage: "New draft",
+    chatRunId: null,
+    chatQueue: [],
+  });
+  held.resolve(completed);
+  expect(await sending).toBe(true);
+  expect(queued()).toMatchObject([original]);
+  await resumeStoredChatOutboxes(host);
+  await resumeStoredChatOutboxes(host);
+  expect(host.chatMessage).toBe("New draft");
+  expect(sends()).toHaveLength(1);
+  const target = leaf === "replacement" ? leaf : sessionId;
+  Object.assign(host, { sessionKey, currentSessionId: target });
+  const sessionInfo = { ...idle, sessionId: target, activeLeafEntryId: leaf };
+  host.request.mockResolvedValue({ ...completed, sessionId: target, sessionInfo });
+  await loadChatHistory(host, { fresh: true });
+  chatOutboxOwner(host).syncHost(host);
+  const row = host.chatQueue[0]!;
+  expect(row).toMatchObject({ ...original, sendState: "held" });
+  expect(isMovableChatQueueItem(row)).toBe(false);
+  expect(shouldRenderQueuedSendInThread(row)).toBe(false);
+  await retryQueuedChatMessage(host, row.id, { source: "user" });
+  expect(updateQueuedMessageEdit(host, "Correction")).toBe(true);
+  await handleSendChat(host, "Correction", { resumeQueuedMessageEditId: row.id });
+  expect(sends()).toHaveLength(1);
+  expect(queued()).toMatchObject([{ ...original, text: "Correction", sendState: "held" }]);
+});
+
+it("does not retarget an idle Interrupt after refusal, reload and retry", async () => {
+  const { host, held, sending, sends, queued, original } = await pendingInterrupt();
+  const refusal = gatewayRequestError("INVALID_REQUEST", "Branch changed", {
+    details: { reason: "active-leaf-changed" },
+  });
+  host.request.mockRejectedValueOnce(refusal).mockResolvedValue(completed);
+  held.resolve(completed);
+  expect(await sending).toBe(false);
+  await vi.dynamicImportSettled();
+  expect(sends()[1]).toMatchObject({ sessionId, expectedLeafEntryId: "end", requireIdle: true });
+  const retained = { ...original, sendState: "held" };
+  expect(queued()).toMatchObject([retained]);
+  reloadChatDocumentStorage([]);
+  const restored = makeChatPageHost({
+    sessionKey,
+    currentSessionId: sessionId,
+    requestHandlers: {
+      "chat.history": { ...completed, sessionInfo: { ...idle, activeLeafEntryId: "sibling" } },
+      "chat.send": { status: "started", runId: "wrong-run" },
+    },
+  });
+  await loadChatHistory(restored, { deferBranches: true });
+  chatOutboxOwner(restored).syncHost(restored);
+  expect(restored.chatQueue).toMatchObject([retained]);
+  expect(restored.chatDisplayedLeafEntryId).toBe("sibling");
+  await retryQueuedChatMessage(restored, restored.chatQueue[0]!.id, { source: "user" });
+  expect(requestCalls(restored.request, "chat.send")).toEqual([]);
+  expect(restored.chatQueue).toMatchObject([retained]);
+});
+
+it.each(["reconnect", "branch-switch", "reset"])("allows a fresh read on %s", async (reason) => {
+  const { host, change, accept, reads, settle } = await localTurn();
+  await accept();
+  if (reason === "reconnect") {
+    host.connectionEpoch++;
+  }
+  change(reason === "reconnect" ? "send" : reason);
+  await settle();
+  expect(reads()).toHaveLength(1);
+});
+
+it.each(["ok", "error", "timeout"])("catches up once on a terminal %s receipt", async (status) => {
+  const { reads, accept, settle } = await localTurn();
+  await accept(status);
+  await settle();
+  expect(reads()).toHaveLength(1);
+});
+
+async function silentTurn(prefix = "N") {
+  const chat = await localTurn();
+  const { host, deliver, accept, settle } = chat;
+  await accept();
+  deliver();
+  const emit = (event: string, fields: Record<string, unknown> = {}) =>
+    handlePageGatewayEvent(host, {
+      type: "event",
+      event,
+      payload: { sessionKey, runId, ...fields },
+    });
+  const delta = { state: "delta", message: { role: "assistant", content: prefix } };
+  emit("chat", delta);
+  expect(host.chatStream).toBe(prefix);
+  const probe = {};
+  const check = async (elapsed: number) => {
+    await vi.advanceTimersByTimeAsync(elapsed);
+    await checkQuietRunHistory(probe, host, host.sessions, () => true);
+    await settle();
+  };
+  await check(0);
+  return { ...chat, emit, delta, check, probe };
+}
+
+const progress = { stream: "usage", seq: 1, ts: 10, data: { outputTokens: 1 } };
+const running = { ...active, activeRunIds: undefined };
+
+it.each(["chat", "agent"])("avoids history through four minutes of %s activity", async (event) => {
+  const { host, reads, emit, check, delta } = await silentTurn();
+  const describe = vi.spyOn(host.sessions, "describe").mockRejectedValue(new Error("offline"));
+  for (let seq = 1; seq <= 4; seq++) {
+    await check(30_000);
+    await check(30_000);
+    emit(event, { ...(event === "chat" ? delta : progress), seq });
+  }
+  expect(reads()).toHaveLength(0);
+  expect(describe).not.toHaveBeenCalled();
+  expect(host.chatRunId).toBe(runId);
+  expect(host.chatStream).toBe("N");
+});
+
+it.each(["idle", "successor", "status unavailable"])(
+  "recovers a missing final after 90 silent seconds: %s",
+  async (scenario) => {
+    const { host, reads, emit, check } = await silentTurn();
+    const describe = vi.spyOn(host.sessions, "describe");
+    if (scenario === "status unavailable") {
+      describe.mockRejectedValue(new Error("offline"));
+    } else {
+      describe.mockResolvedValue({ session: running });
+    }
+    if (scenario === "successor") {
+      host.request.mockResolvedValue({
+        ...completed,
+        sessionInfo: { ...running, activeRunIds: ["next"] },
+      });
+    }
+    await check(30_000);
+    emit("tick");
+    emit("heartbeat");
+    emit("agent", { ...progress, isHeartbeat: true });
+    emit("chat", { state: "delta", message: { role: "assistant", content: "HEARTBEAT_OK" } });
+    await check(30_000);
+    emit("agent", { ...progress, sessionKey: "agent:main:other" });
+    emit("chat", { state: "delta", deltaText: "Other", sessionKey: "agent:main:other" });
+    await check(29_999);
+    expect(reads()).toHaveLength(0);
+    await check(1);
+    expect(describe).not.toHaveBeenCalled();
+    expect(reads()).toHaveLength(1);
+    expect(host.chatRunId).toBe(scenario === "successor" ? "next" : null);
+    expect(host.chatMessages).toMatchObject(completed.messages);
+  },
+);
+
+it.each([
+  ["missing IDs", running],
+  ["empty IDs", { ...running, activeRunIds: [] }],
+  ["running status only", { ...running, hasActiveRun: undefined }],
+  ["queued status only", { ...running, status: "queued", hasActiveRun: undefined }],
+] as const)(
+  "preserves live text and the local queue for unidentified activity: %s",
+  async (_name, session) => {
+    const { host, check, reads } = await silentTurn();
+    host.request.mockResolvedValue({
+      messages: [seed],
+      sessionId,
+      sessionInfo: { ...session, activeLeafEntryId: "start" },
+    });
+    const item = enqueueChatMessage(host, "After this reply");
+    expect(item).not.toBeNull();
+    expect(host.chatQueue).toMatchObject([{ text: "After this reply" }]);
+    await check(90_000);
+    await vi.dynamicImportSettled();
+    expect(reads()).toHaveLength(1);
+    expect(host.chatRunId).toBe(runId);
+    expect(host.chatStream).toBe("N");
+    expect(host.chatMessages).toMatchObject([seed, user]);
+    expect(host.chatQueue).toMatchObject([{ id: item?.id, text: "After this reply" }]);
+    expect(requestCalls(host.request, "chat.send")).toHaveLength(1);
+  },
+);
+
+it("renders the recovered answer and preserves distinct provisional text", async () => {
+  const { host, reads, check } = await silentTurn("Still working");
+  await check(90_000);
+  expect(host.chatRunId).toBeNull();
+  expect(host.chatMessages).toMatchObject([
+    ...completed.messages,
+    { openclawStreamFallback: { runId, replacementText: "Still working" } },
+  ]);
+  expect(renderedTranscript(host).filter(({ text }) => text === "Now")).toEqual([
+    { role: "assistant", text: "Now" },
+  ]);
+  await check(180_000);
+  expect(reads()).toHaveLength(1);
+});
+
+it.each(["missed final", "active", "unidentified", "timeout", "failed probe", "interrupted"])(
+  "recovers only after confirmed settlement: %s",
+  async (mode) => {
+    const { host, reads, check, emit } = await silentTurn();
+    const describe = vi.spyOn(host.sessions, "describe").mockResolvedValue({
+      session: mode === "interrupted" ? { ...idle, status: "interrupted" as const } : idle,
+    });
+    if (mode === "timeout") {
+      host.request.mockRejectedValueOnce(
+        new Timeout({ method: "chat.history", timeoutMs: 30_000, requestSent: true }),
+      );
+    } else {
+      const sessionInfo = mode === "unidentified" ? running : active;
+      host.request.mockResolvedValueOnce({ messages: [seed, user], sessionId, sessionInfo });
+    }
+    await check(90_000);
+    expect(isChatBusy(host)).toBe(true);
+    expect(reads()).toHaveLength(1);
+    if (mode !== "missed final") {
+      describe.mockRejectedValueOnce(new Error("offline"));
+      for (const session of [
+        active,
+        active,
+        active,
+        running,
+        { ...idle, lastRunId: undefined },
+        { ...idle, lastRunId: "other" },
+        { ...idle, sessionId: "other" },
+        { ...idle, hasActiveRun: undefined },
+        { ...idle, activeRunIds: [runId] },
+      ]) {
+        describe.mockResolvedValueOnce({ session });
+      }
+      emit("chat", { state: "delta", message: { role: "assistant", content: "HEARTBEAT_OK" } });
+      for (let i = 1; i <= 10; i++) {
+        emit("tick");
+        await check(30_000);
+        expect(describe).toHaveBeenCalledTimes(i);
+        expect(reads()).toHaveLength(1);
+      }
+      emit("agent", progress);
+    }
+    const attempts = describe.mock.calls.length;
+    await check(29_999);
+    expect(describe).toHaveBeenCalledTimes(attempts);
+    await check(1);
+    expect(describe).toHaveBeenCalledTimes(attempts + 1);
+    expect(reads()).toHaveLength(2);
+    expect(isChatBusy(host)).toBe(false);
+    expect(host.chatMessages).toMatchObject(completed.messages);
+    await check(120_000);
+    expect(reads()).toHaveLength(2);
+    expect(describe).toHaveBeenCalledTimes(attempts + 1);
+  },
+);
+
+it.each([
+  ["run", { chatRunId: "next", chatStream: "New reply" }],
+  ["session", { currentSessionId: "replacement" }],
+  ["branch", { chatDisplayedLeafEntryId: "other" }],
+  ["disconnect", { connected: false }],
+  ["disposal", {}],
+  ["activity", null],
+  ["same clock", null],
+] as const)("discards an in-flight probe on %s", async (change, patch) => {
+  const { host, probe, settle, check, reads, emit } = await silentTurn();
+  host.request.mockResolvedValueOnce({ messages: [seed, user], sessionId, sessionInfo: active });
+  await check(90_000);
+  const status = Promise.withResolvers<{ session: typeof idle }>();
+  const describe = vi.spyOn(host.sessions, "describe").mockReturnValue(status.promise);
+  let current = true;
+  const observe = () => checkQuietRunHistory(probe, host, host.sessions, () => current);
+  await vi.advanceTimersByTimeAsync(30_000);
+  if (change === "same clock") {
+    emit("agent", progress);
+  }
+  const pending = observe();
+  current = change !== "disposal";
+  if (patch) {
+    Object.assign(host, patch);
+  } else {
+    emit("agent", progress);
+  }
+  const again = observe();
+  status.resolve({ session: idle });
+  await Promise.all([pending, again]);
+  await settle();
+  expect(describe).toHaveBeenCalledTimes(1);
+  expect(reads()).toHaveLength(1);
+  if (change === "run") {
+    expect(host).toMatchObject(patch);
+  }
+});
+
+it("re-arms settlement after renewed activity during final history", async () => {
+  const { host, probe, settle, check, reads, emit } = await silentTurn();
+  host.request.mockResolvedValueOnce({ messages: [seed, user], sessionId, sessionInfo: active });
+  await check(90_000);
+  const describe = vi.spyOn(host.sessions, "describe").mockResolvedValue({ session: idle });
+  const response = Promise.withResolvers<typeof completed>();
+  host.request.mockReturnValueOnce(response.promise);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await checkQuietRunHistory(probe, host, host.sessions, () => true);
+  await vi.dynamicImportSettled();
+  expect(reads()).toHaveLength(2);
+  emit("agent", progress);
+  response.resolve(completed);
+  await settle();
+  expect(isChatBusy(host)).toBe(true);
+  await check(29_999);
+  expect(describe).toHaveBeenCalledTimes(1);
+  await check(1);
+  expect(describe).toHaveBeenCalledTimes(2);
+  expect(isChatBusy(host)).toBe(false);
+  expect(host.chatMessages).toMatchObject(completed.messages);
+});
 
 const phases = [
   "committed",

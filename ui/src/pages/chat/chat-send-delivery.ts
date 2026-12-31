@@ -177,7 +177,7 @@ export async function sendQueuedChatMessage(
     if (!retryOwnerIsCurrent()) {
       return preparationFailure ?? "failed";
     }
-    if (ready === "storage-failed") {
+    if (typeof ready === "string") {
       return ready;
     }
     if (!ready) {
@@ -265,7 +265,7 @@ export async function deliverChatQueueItem(
         outbox.queue.some((entry) => entry.offlineTarget)
       ) {
         const ready = await waitForQueuedChatHistory(host, admittedItem, sessionKey, sendOptions);
-        if (ready === "storage-failed") {
+        if (typeof ready === "string") {
           return ready;
         }
         if (!ready) {
@@ -300,7 +300,7 @@ export async function deliverChatQueueItem(
         return "pending";
       }
       const drained =
-        visible && !admittedItem.offlineTarget
+        visible && (!admittedItem.offlineTarget || sendOptions.interrupted)
           ? await scheduleOutboxDrain(host, outbox, chatOutboxDrainDependencies, item.id, {
               ...sendOptions,
               pendingSettings: undefined,

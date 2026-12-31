@@ -1,5 +1,5 @@
 import { registerListener } from "../../../../src/shared/listeners.js";
-import { chatQueueOrderKey, isMovableChatQueueItem } from "../../lib/chat/chat-queue-order.ts";
+import { chatQueueOrderKey, isEditableChatQueueItem } from "../../lib/chat/chat-queue-order.ts";
 import type { ChatAttachment, ChatQueueItem, HumanMention } from "../../lib/chat/chat-types.ts";
 import { updateHumanMentions } from "../../lib/chat/human-mentions.ts";
 import { sameQueuedDeliveryVersion } from "../../lib/chat/outbox-store-codec.ts";
@@ -131,7 +131,7 @@ export function beginQueuedMessageEdit(
   if (
     !owner ||
     !item ||
-    !isMovableChatQueueItem(item) ||
+    !isEditableChatQueueItem(item) ||
     Boolean(item.attachmentStorageError) ||
     Boolean(item.attachments?.some((attachment) => !getChatAttachmentDataUrl(attachment))) ||
     item.localCommandName ||

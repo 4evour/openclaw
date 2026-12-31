@@ -25,6 +25,7 @@ import {
   pendingChatBranchChange,
   resolveChatRefreshSendLeaf,
   setChatError,
+  startLocalTurn,
 } from "./chat-history-state.ts";
 import { loadChatHistory, refreshChatHistoryAfterRetry } from "./chat-history.ts";
 import { captureChatNativeRuntimeRecovery } from "./chat-model-recovery.runtime.ts";
@@ -143,7 +144,7 @@ export async function sendPreparedChatQueueItem(
             (refreshTarget && resolveChatRefreshSendLeaf(host, refreshTarget) === undefined)))
       ) {
         const ready = await waitForQueuedChatHistory(host, settledItem, queueSessionKey, options);
-        if (ready === "storage-failed") {
+        if (typeof ready === "string") {
           return ready;
         }
         if (!retryOwnerIsCurrent()) {
@@ -180,7 +181,7 @@ export async function sendPreparedChatQueueItem(
       if (typeof prepared === "string") {
         return prepared;
       }
-      if (refreshTarget && !settingsPrepared) {
+      if ((refreshTarget || options?.interrupted) && !settingsPrepared) {
         const repair = prepareChatSendSettings(host, route, prepared.agentId, prepared.sessionId);
         settingsPrepared = true;
         if (repair) {
@@ -368,6 +369,8 @@ export async function sendPreparedChatQueueItem(
       }
 
       const sendTiming = getControlUiSendTiming(runId);
+      const historyRequests = chatHistoryRequests(host);
+      let turn: typeof historyRequests.localTurn;
       try {
         if (options?.canDispatch && !options.canDispatch()) {
           if (!setState("failed", INTERRUPTED_SETTINGS_WAIT_ERROR)) {
@@ -383,7 +386,7 @@ export async function sendPreparedChatQueueItem(
           return "failed";
         }
         const deliveryLeafEntryId =
-          prepared.intent || prepared.offlineTarget
+          prepared.intent || (prepared.offlineTarget && !options?.interrupted)
             ? prepared.expectedLeafEntryId
             : expectedLeafEntryId === undefined && sendingItem.sessionId
               ? null
@@ -391,6 +394,17 @@ export async function sendPreparedChatQueueItem(
         const steering = prepared.queueMode === "steer" && isVisible() && hasDirectSessionRun(host);
         const joinsSessionRun = (steering || waitingForInjection) && !host.chatRunId;
         const request = routingSessionKey === undefined ? requestStoredChatSend : requestChatSend;
+        const { currentSessionId, sessions } = host;
+        const resuming = currentSessionId && host.reconnectResumeSessionId === currentSessionId;
+        const ordinary = !prepared.queueMode && !prepared.intent && !sendingItem.offlineTarget;
+        if (ordinary && !ownsRetry && !resuming && !host.chatRunId && isVisible()) {
+          const current = () =>
+            requestConnectionIsCurrent() &&
+            isVisible() &&
+            host.sessions === sessions &&
+            host.currentSessionId === currentSessionId;
+          turn = historyRequests.localTurn = startLocalTurn(runId, requestStartedAtMs, current);
+        }
         const ack = await request(host, {
           message,
           workContext: prepared.workContext,
@@ -414,7 +428,9 @@ export async function sendPreparedChatQueueItem(
           ...(sendingItem.offlineTarget ? { expectedSessionId: sendingItem.sessionId } : {}),
           ...(sendingItem.sessionId ? { sessionId: sendingItem.sessionId } : {}),
           ...(prepared.intent ? { intent: prepared.intent, sessionId: prepared.sessionId } : {}),
-          ...(prepared.queueMode ? { queueMode: prepared.queueMode } : {}),
+          ...(options?.interrupted && !host.chatRunId
+            ? { requireIdle: true }
+            : { queueMode: prepared.queueMode }),
           ...(prepared.widgetPrompt ? { widgetPrompt: true } : {}),
           ...(prepared.queueMode !== "steer" && deliveryLeafEntryId !== undefined
             ? { expectedLeafEntryId: deliveryLeafEntryId }
@@ -497,6 +513,12 @@ export async function sendPreparedChatQueueItem(
           return "failed";
         }
         const completed = ack.status === "ok";
+        if (turn && completed && historyRequests.localTurn === turn) {
+          delete historyRequests.localTurn;
+        } else if (turn) {
+          turn.runId = ack.runId;
+          turn.acked = true;
+        }
         if (!completed && isVisible()) {
           if ((!host.chatRunId && !joinsSessionRun) || prepared.queueMode === "interrupt") {
             adoptStartedChatRun(host, ack.runId, startedAt);
@@ -644,7 +666,7 @@ export async function sendPreparedChatQueueItem(
           err instanceof GatewayRequestError && isAgentRuntimeRestrictionErrorDetails(err.details)
             ? err.details
             : undefined;
-        if (restriction && queued.offlineTarget !== "guarded") {
+        if (restriction && queued.offlineTarget !== "guarded" && !options?.interrupted) {
           const error = formatConnectError(err);
           finishSending();
           const failed = setState("failed", error);
@@ -728,6 +750,13 @@ export async function sendPreparedChatQueueItem(
         return failureResult;
       } finally {
         finishSending();
+        const active = turn?.acked && host.chatRunId === turn.runId;
+        if (turn && !active && historyRequests.localTurn === turn) {
+          delete historyRequests.localTurn;
+          if (turn.deferred && turn.current()) {
+            void loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
+          }
+        }
       }
     },
     checkRetry,

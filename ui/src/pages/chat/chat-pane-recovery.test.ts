@@ -226,7 +226,7 @@ it.each(["fast ACK", "live output", "active run"] as const)(
   },
 );
 
-it.each(["hidden pane", "replacement session", "branch switch", "reconnect"] as const)(
+it.each(["hidden pane", "replacement session", "branch switch", "reconnect", "disposal"] as const)(
   "drops a pending status read after %s",
   async (change) => {
     const { pane, state, request, tick, row } = await sendAndObserve();
@@ -242,8 +242,10 @@ it.each(["hidden pane", "replacement session", "branch switch", "reconnect"] as 
       state.currentSessionId = "other";
     } else if (change === "branch switch") {
       state.chatDisplayedLeafEntryId = "other";
-    } else {
+    } else if (change === "reconnect") {
       state.connectionEpoch++;
+    } else {
+      pane.disconnectedCallback();
     }
     status.resolve({ session: row });
     await pending;

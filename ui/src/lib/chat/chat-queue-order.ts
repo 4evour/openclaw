@@ -10,7 +10,15 @@ export function compareChatQueueOrder(left: ChatQueuePosition, right: ChatQueueP
   return chatQueueOrderKey(left) - chatQueueOrderKey(right);
 }
 
+export function isCapturedInterrupt(item: ChatQueueItem): boolean {
+  return item.offlineTarget === "captured" && item.queueMode === "interrupt";
+}
+
 export function isMovableChatQueueItem(item: ChatQueueItem): boolean {
+  return !isCapturedInterrupt(item) && isEditableChatQueueItem(item);
+}
+
+export function isEditableChatQueueItem(item: ChatQueueItem): boolean {
   return (
     !item.pendingRunId &&
     !item.intent &&
@@ -18,7 +26,8 @@ export function isMovableChatQueueItem(item: ChatQueueItem): boolean {
     (item.sendState === undefined ||
       item.sendState === "waiting-idle" ||
       item.sendState === "waiting-reconnect" ||
-      item.sendState === "failed")
+      item.sendState === "failed" ||
+      (item.sendState === "held" && isCapturedInterrupt(item)))
   );
 }
 

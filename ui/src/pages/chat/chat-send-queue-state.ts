@@ -1,5 +1,7 @@
+import { readSessionMessageIdentity } from "@openclaw/gateway-client/browser";
 import { t } from "../../i18n/index.ts";
 import { registerChatMessageMetadataEnglish } from "../../i18n/locales/en-chat-message-metadata.ts";
+import { isCapturedInterrupt } from "../../lib/chat/chat-queue-order.ts";
 import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
 import {
   INTERRUPTED_SETTINGS_WAIT_ERROR,
@@ -135,6 +137,7 @@ export function waitForQueuedChatHistory(
   | Promise<
       | { item: ChatQueueItem; expectedLeafEntryId: string | null | undefined }
       | "storage-failed"
+      | "failed"
       | null
     >
   | undefined {
@@ -150,7 +153,10 @@ export function waitForQueuedChatHistory(
     return undefined;
   }
   const history = getChatHistoryLoadState(host);
-  const branchChange = options?.refreshTarget && pendingChatBranchChange(host);
+  const interrupted = options?.interrupted;
+  const branchChange = interrupted
+    ? loadChatHistory(host, { reconcileBeforeSend: true })
+    : options?.refreshTarget && pendingChatBranchChange(host);
   const retryRead =
     item.retryLifecycleRevision !== undefined &&
     item.sendAttempts &&
@@ -192,6 +198,46 @@ export function waitForQueuedChatHistory(
     ) {
       return null;
     }
+    if (interrupted && options) {
+      const result = typeof loaded === "object" ? loaded : undefined;
+      const info = result?.sessionInfo;
+      const { chatRunId, chatDisplayedLeafEntryId: leaf } = host;
+      const active =
+        chatRunId === interrupted &&
+        info?.activeRunIds?.length === 1 &&
+        info.activeRunIds[0] === interrupted &&
+        info.hasActiveRun !== false;
+      const idle = !chatRunId && info?.hasActiveRun === false && !info.activeRunIds?.length;
+      const anchor = result?.messages?.findLast((message) => {
+        const id = readSessionMessageIdentity(message);
+        return (
+          id?.runId === interrupted &&
+          !id.isImported &&
+          id.id &&
+          (active ? id.id === leaf : idle && id.role === "assistant")
+        );
+      });
+      const expectedLeafEntryId = readSessionMessageIdentity(anchor)?.id;
+      if (
+        !expectedLeafEntryId ||
+        !isCapturedInterrupt(current) ||
+        !item.sessionId ||
+        host.currentSessionId !== item.sessionId ||
+        info?.sessionId !== item.sessionId
+      ) {
+        const write = deliveryStateWriter(host, options.storageMode ?? "durable", item.id);
+        return write("held", t("chat.sendErrors.activeLeafChanged"))
+          ? ("failed" as const)
+          : ("storage-failed" as const);
+      }
+      options.canDispatch = () =>
+        connectionIsCurrent() &&
+        ownsTarget() &&
+        host.currentSessionId === item.sessionId &&
+        host.chatRunId === chatRunId &&
+        host.chatDisplayedLeafEntryId === leaf;
+      return { item: current, expectedLeafEntryId };
+    }
     if (!loaded) {
       if (branchChange) {
         const write = deliveryStateWriter(host, options?.storageMode ?? "durable", item.id);
@@ -206,6 +252,7 @@ export function waitForQueuedChatHistory(
       settled.phase === "committed" ? settled.sessionInfo : getAcceptedChatHistorySession(host);
     const ready =
       current.queueMode &&
+      !isCapturedInterrupt(current) &&
       current.sendState !== "failed" &&
       !current.sendAttempts &&
       session?.hasActiveRun === false &&
@@ -254,7 +301,10 @@ export function deliveryStateWriter(
         return item;
       }
       const prior = beforeAttempt ?? item;
-      if (sendState === "failed" && prior.offlineTarget === "guarded") {
+      if (
+        sendState === "failed" &&
+        (prior.offlineTarget === "guarded" || isCapturedInterrupt(prior))
+      ) {
         const { sendAttempts, sendRequestStartedAtMs } = prior;
         return {
           ...item,
@@ -313,7 +363,10 @@ export function finishChatDeliveryAdmission(
       routingSessionKey,
       options?.routingSessionKey,
     );
-  if (!hasValidQueuedRoutingSessionKey(current, scope)) {
+  if (
+    !hasValidQueuedRoutingSessionKey(current, scope) ||
+    (isCapturedInterrupt(current) && !(options?.interrupted && options.canDispatch?.()))
+  ) {
     return setState("held", t("chat.queue.destinationMismatch")) ? "pending" : storageFailed();
   }
   if (

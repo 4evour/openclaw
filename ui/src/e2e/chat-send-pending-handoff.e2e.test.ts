@@ -628,12 +628,8 @@ suite.define(() => {
           await emitSessionMessage(gateway, echo, echo["__openclaw"].id, 2, [runId], {
             clientRunId: runId,
           });
-          await expect
-            .poll(async () => (await gateway.getRequests("chat.history")).length, {
-              timeout: 10_000,
-            })
-            .toBeGreaterThan(historyCount);
-          await page.waitForTimeout(300);
+          await page.locator(`.chat-bubble[data-entry-id="${USER_ECHO_ENTRY_ID}"]`).waitFor();
+          expect(await gateway.getRequests("chat.history")).toHaveLength(historyCount);
         }
         await gateway.resolveDeferred("chat.send");
         if (image) {

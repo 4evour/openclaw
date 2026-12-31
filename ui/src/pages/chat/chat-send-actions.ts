@@ -4,6 +4,7 @@ import { registerChatGoalsEnglish } from "../../i18n/locales/en-chat-goals.ts";
 import {
   chatQueueMovableSegments,
   compareChatQueueOrder,
+  isCapturedInterrupt,
   isMovableChatQueueItem,
   reorderChatQueueItems,
 } from "../../lib/chat/chat-queue-order.ts";
@@ -39,6 +40,7 @@ import type { ChatHost } from "./chat-send-contract.ts";
 import { waitForQueuedChatHistory } from "./chat-send-queue-state.ts";
 import { chatOfflineQueueStorageError } from "./chat-send-support.ts";
 import {
+  beginQueuedMessageEdit,
   isQueuedMessageBeingEdited,
   QUEUED_MESSAGE_RETRY_CONFLICT_ERROR,
   QUEUED_MESSAGE_REORDER_CONFLICT_ERROR,
@@ -106,6 +108,9 @@ export async function steerQueuedChatMessage(host: ChatHost, id: string): Promis
   }
   const source = locateVisibleQueuedMessage(host, id);
   if (!source || !hasValidQueuedRoutingSessionKey(source.item, source.scope)) {
+    return;
+  }
+  if (isCapturedInterrupt(source.item)) {
     return;
   }
   if (source.item.intent) {
@@ -244,6 +249,12 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     item.sendState === "sending" ||
     item.sendState === "waiting-model"
   ) {
+    return;
+  }
+  if (isCapturedInterrupt(item)) {
+    if (userInitiated && beginQueuedMessageEdit(host, id) !== "started") {
+      setChatError(host, t("chat.sendErrors.activeLeafChanged"));
+    }
     return;
   }
   if (item.offlineTarget === "guarded" && item.retryAbortedAttempt) {

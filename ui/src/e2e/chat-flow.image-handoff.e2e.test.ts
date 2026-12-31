@@ -16,7 +16,7 @@ import {
 import { waitForCommittedState } from "./settle.test-support.ts";
 
 const suite = createChatFlowE2eSuite();
-const orders = ["history-first", "event-first"] as const;
+const orders = ["history-first", "event-first", "post-turn"] as const;
 
 suite.define(() => {
   it.each(orders)("keeps image previews through the history handoff (%s)", async (order) => {
@@ -183,9 +183,14 @@ suite.define(() => {
         ...sessionEvent,
         reason: "send",
       });
-      await gateway.waitForRequest("chat.history", { after: histories });
-      await expect.poll(() => requested.has("metadata")).toBe(true);
-      await expectImageStillVisible("02-custody");
+      await expectImageStillVisible("02-before-ack");
+      expect(await gateway.getRequests("chat.history")).toHaveLength(histories);
+      if (order !== "post-turn") {
+        await gateway.emitGatewayEvent("sessions.changed", { ...sessionEvent, reason: "compact" });
+        await gateway.waitForRequest("chat.history", { after: histories });
+        await expect.poll(() => requested.has("metadata")).toBe(true);
+        await expectImageStillVisible("02-custody");
+      }
       await gateway.resolveDeferred("chat.send", { runId, status: "started" });
       await waitForCommittedState(
         page,
@@ -205,6 +210,21 @@ suite.define(() => {
         runId,
         reason: "send",
       });
+      await expectImageStillVisible("02-after-ack");
+      expect(await gateway.getRequests("chat.history")).toHaveLength(
+        histories + Number(order !== "post-turn"),
+      );
+      const answer = {
+        role: "assistant",
+        content: "Image received.",
+        __openclaw: { id: "reply", seq: 2, runId },
+      };
+      await gateway.emitGatewayEvent("chat", {
+        sessionKey,
+        runId,
+        state: "final",
+        message: answer,
+      });
       await gateway.waitForRequest("chat.history", { after: refreshes });
 
       const canonical = {
@@ -217,19 +237,20 @@ suite.define(() => {
         },
       };
       const canonicalHistory = {
-        ...custodyHistory,
-        messages: [canonical],
+        ...initialHistory,
+        sessionInfo: { ...initialHistory.sessionInfo, lastRunId: runId },
+        messages: [canonical, answer],
         pendingInputs: { items: [], total: 0 },
       };
       await gateway.setMethodResponse("chat.history", canonicalHistory);
-      if (order === "history-first") {
+      if (order !== "event-first") {
         await gateway.resolveDeferred("chat.history", canonicalHistory);
         await page.locator('.chat-bubble[data-entry-id="accepted-image-input"]').waitFor();
       }
       await gateway.emitGatewayEvent("session.message", {
         sessionKey,
         sessionId,
-        hasActiveRun: true,
+        hasActiveRun: false,
         messageId: pendingInput.id,
         messageSeq: 1,
         message: canonical,
