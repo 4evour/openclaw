@@ -1391,7 +1391,12 @@ class ChatControllerOutboxTest {
     }
 
   @Test
-  fun preparedResendStopsWhenTheGatewayReportsTheMessage() =
+  fun preparedResendStopsWhenTheGatewayReportsTheQueuedMessage() = checkPreparedResendStops(queued = true)
+
+  @Test
+  fun preparedResendStopsWhenTheGatewayReportsThePendingMessage() = checkPreparedResendStops(queued = false)
+
+  private fun checkPreparedResendStops(queued: Boolean) =
     outboxTest {
       val (chat, id) = loseAckOfQueuedSend("send once")
       gateway.echoDeliveredSendsInHistory = false
@@ -1406,6 +1411,7 @@ class ChatControllerOutboxTest {
       assertEquals(listOf(id), gateway.sentIdempotencyKeys)
 
       gateway.offPageRunId = id
+      gateway.offPageQueued = queued
       chat.refresh()
       runCurrent()
       gateway.settingsPatchGate?.complete(Unit)
@@ -1418,7 +1424,7 @@ class ChatControllerOutboxTest {
       chat.handleGatewayEvent("health", null)
       advanceUntilIdle()
       assertEquals(listOf(id), gateway.sentIdempotencyKeys)
-      assertTrue(outbox.rows().isEmpty())
+      if (queued) assertTrue(outbox.rows().isEmpty())
     }
 
   @Test
