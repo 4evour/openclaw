@@ -101,7 +101,17 @@ export function withOwnerChannelDisplay(value: unknown) {
   };
 }
 
-export async function projectOwnerChannelDisplay(messages: unknown[]) {
+export async function projectOwnerChannelDisplay<T>(
+  messages: T[],
+): Promise<(T | Record<string, unknown>)[]> {
+  try {
+    return await projectConfirmedAuthors(messages);
+  } catch {
+    return messages;
+  }
+}
+
+async function projectConfirmedAuthors<T>(messages: T[]) {
   if (!messages.some(readOwnerChannelCandidate)) {
     return messages;
   }

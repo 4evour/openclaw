@@ -371,7 +371,11 @@ export function encodeChatHistoryResponsePage(
     params.deferChannelUserDisplay &&
     page.messages.some((value) => {
       const message = asOptionalRecord(value);
-      const transport = asOptionalRecord(asOptionalRecord(message?.["__openclaw"])?.transport);
+      const metadata = asOptionalRecord(message?.["__openclaw"]);
+      if (asOptionalRecord(metadata?.replyToMessage)?.message) {
+        return true;
+      }
+      const transport = asOptionalRecord(metadata?.transport);
       return (
         message?.role === "user" &&
         typeof transport?.channel === "string" &&

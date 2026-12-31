@@ -1,5 +1,6 @@
 import { sleepWithAbort as sleep } from "@openclaw/retry";
 import type { ChatEvent } from "../../../../packages/gateway-protocol/src/schema/logs-chat.ts";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../../../packages/gateway-protocol/src/schema/user-profile-constants.ts";
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import type { AgentsListResult } from "../../api/types.ts";
 import {
@@ -28,6 +29,7 @@ import type { ChatHistoryHost, ChatState } from "./chat-state-contract.ts";
 import { pendingHistoryReads } from "./history-merge.ts";
 import {
   cacheChatSessionSnapshot,
+  hasChannelAuthor,
   readChatSessionSnapshot,
   readChatHistoryCursor,
   readChatHistoryState,
@@ -109,6 +111,14 @@ export async function loadChatHistory(
     setChatHistoryLoad(state, { phase: "pending-connection", sessionKey, requestAgentId, startup });
     state.chatLoading = true;
     return undefined;
+  }
+  if (
+    startup &&
+    (!state.selfUser || state.selfUser.id === GATEWAY_OWNER_PROFILE_ID) &&
+    state.chatMessages.some(hasChannelAuthor) &&
+    !requests.windowReset?.isCurrent()
+  ) {
+    invalidateChatHistoryWindow(state, true);
   }
   const method = startup ? "chat.startup" : "chat.history";
   const connection = { ...target, client };

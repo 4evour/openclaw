@@ -334,7 +334,10 @@ export type ChatMessageCache = Map<string, CachedChatSessionSnapshot>;
 
 export function hasChannelAuthor(row: unknown) {
   const meta = asOptionalRecord(asOptionalRecord(row)?.["__openclaw"]);
-  return asOptionalRecord(meta?.senderIdentity)?.type === "observation";
+  const original = asOptionalRecord(asOptionalRecord(meta?.replyToMessage)?.message);
+  return [meta, asOptionalRecord(original?.["__openclaw"])].some(
+    (source) => asOptionalRecord(source?.senderIdentity)?.type === "observation",
+  );
 }
 
 export function retireCachedChannelDisplay(cache: ChatMessageCache | undefined) {

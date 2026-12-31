@@ -198,7 +198,10 @@ export function resolveGroupReplyLine(
     return source &&
       (sender || !group.replyShared) &&
       (group.replyShared || source.key !== group.replyTurnSource?.key)
-      ? resolveSource(source.message, sender, lookup, group.replyPreviousMessageId)
+      ? {
+          ...resolveSource(source.message, sender, lookup, group.replyPreviousMessageId),
+          ...(source.key !== group.replyTurnSource?.key ? { explicitTarget: true } : {}),
+        }
       : NO_REPLY_LINE;
   }
   if (isDirectAnswer(group)) {

@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GATEWAY_OWNER_PROFILE_ID } from "../../../packages/gateway-protocol/src/schema/users.js";
 import { issueChannelLinkCode, takeChannelLinkCode } from "../../gateway/channel-link-codes.js";
+import { createChannelMentionProjector } from "../../gateway/chat-display-projection.channel-mentions.js";
 import {
   projectOwnerChannelDisplay,
   updateOwnerChannelDisplay,
 } from "../../gateway/owner-channel-display.js";
+import {
+  gatewayConnect,
+  gatewayProfile,
+} from "../../gateway/server/client-fixtures.test-support.js";
+import * as machineState from "../../state/config-machine-state-async.js";
 import {
   changeCanonicalUserChannelIdentity,
   listCanonicalUserChannelIdentities,
@@ -138,6 +144,26 @@ it("shows only the confirmed account as Shared Owner without linking its permiss
     __openclaw: { senderDisplayProfileId: profileId, senderIdentity: { type: "observation" } },
   });
   expect(displayed[1]).toBe(messages[1]);
+  const reader = createChannelMentionProjector(
+    {},
+    {
+      connect: gatewayConnect(["operator.sessions.read"]),
+      authenticatedUserProfile: gatewayProfile(profileId),
+    },
+    "agent:main:main",
+  );
+  const nested = {
+    role: "assistant",
+    __openclaw: { replyToMessage: { ok: true, message: messages[0] } },
+  };
+  expect((await reader.project([nested]))[0]).toMatchObject({
+    __openclaw: { replyToMessage: { message: displayed[0] } },
+  });
+  using failedRead = vi
+    .spyOn(machineState, "readConfigMachineStateAsync")
+    .mockRejectedValueOnce(new Error("overloaded"));
+  expect(await projectOwnerChannelDisplay(messages)).toBe(messages);
+  expect(failedRead).toHaveBeenCalledOnce();
   await changeCanonicalUserChannelIdentity("link", bob, sender);
   expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
   await updateOwnerChannelDisplay(target, null);

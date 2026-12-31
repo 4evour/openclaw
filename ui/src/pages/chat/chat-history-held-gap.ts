@@ -579,9 +579,12 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   const reset = chatHistoryRequests(state).windowReset;
   if (reset?.refreshAuthors && reset.isCurrent()) {
     const start = retainedRawHistoryStart(state.chatHistoryPagination);
-    if (start === null) {
-      return tail;
-    }
+    const boundary =
+      start === null
+        ? nativeHistoryMessageSourceId(
+            oldestPositionedHistoryMessage(state.chatMessages)?.message ?? state.chatMessages[0],
+          )
+        : undefined;
     const refreshed = { ...tail };
     while (
       refreshed.olderCursor &&
@@ -590,7 +593,13 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
       historySessionId(refreshed) === state.currentSessionId
     ) {
       const edge = retainedRawHistoryStart(resolveChatHistoryPagination(refreshed));
-      if (edge === null || edge <= start) {
+      if (
+        edge === null ||
+        (start !== null
+          ? edge <= start
+          : !boundary ||
+            refreshed.messages?.some((row) => nativeHistoryMessageSourceId(row) === boundary))
+      ) {
         break;
       }
       const older = await requestOlderChatHistoryPage(

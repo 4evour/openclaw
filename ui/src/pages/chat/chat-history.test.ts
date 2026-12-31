@@ -719,10 +719,11 @@ it.each(["relocated branch activity", "rewrite generation"])(
   },
 );
 
-it("retires older author display when the channel confirmation changes", async () => {
+it.each(["open", "restored"])("refreshes older author display in an %s chat", async (mode) => {
   const old = message("user", "Earlier", {
     id: "older",
     seq: 100,
+    senderIdentity: { type: "observation" },
     senderDisplayProfileId: "gateway-owner",
   });
   const refreshed = message("user", "Earlier", { id: "older", seq: 100 });
@@ -746,8 +747,14 @@ it("retires older author display when the channel confirmation changes", async (
     });
   await loadChatHistory(state);
   expect(state.chatMessages).toHaveLength(2);
-  invalidateChatHistoryWindow(state, true);
-  await loadChatHistory(state, { fresh: true, supersedeInFlight: true });
+  if (mode === "restored") {
+    state.chatHistoryPagination = { hasMore: true, needsBoundary: true, totalMessages: 101 };
+    state.selfUser = { id: "gateway-owner" };
+    await loadChatHistory(state, { startup: true });
+  } else {
+    invalidateChatHistoryWindow(state, true);
+    await loadChatHistory(state, { fresh: true, supersedeInFlight: true });
+  }
   expect(state.chatMessages).toEqual([refreshed, overlap]);
   expect(state.chatHistoryPagination).toMatchObject({ hasMore: true, olderCursor: "refreshed" });
 });
