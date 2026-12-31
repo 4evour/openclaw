@@ -157,6 +157,10 @@ export function settleQueuedChatSendFailure(
       return restore ? "failed" : "pending";
     }
     const awaitingIdle = isChatSessionBusyError(err);
+    if (awaitingIdle && options?.interrupted) {
+      options.interrupted.branch.set(id, { runId: options.interrupted.runId, busy: true });
+      return setState("failed", error) ? "pending" : storageFailed();
+    }
     if (awaitingIdle && options?.retryGuard) {
       options.retryGuard.awaitingIdle = true;
     }

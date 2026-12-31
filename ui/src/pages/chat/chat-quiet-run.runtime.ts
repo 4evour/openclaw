@@ -93,8 +93,14 @@ export async function checkQuietRunHistory(
     return;
   }
   previous.readAfter = beforeDeadline ? normalDeadline : performance.now() + 30_000;
+  const row = result?.session;
+  const same = currentSessionId && row?.sessionId === currentSessionId;
+  const idle = same && row.hasActiveRun === false && !row.activeRunIds?.length;
+  const known = turn?.read && !early ? row?.lastRunId?.trim() : row?.lastRunId === runId;
+  const done = ["done", "failed", "interrupted", "killed", "timeout"].includes(row?.status ?? "");
   if (
     result?.session?.activeRunIds?.includes(runId) ||
+    (turn && !(idle && known && done && areUiSessionKeysEquivalent(row.key, sessionKey))) ||
     !isCurrent() ||
     !ownsConnection() ||
     localTurn(state)?.activity !== activity ||
@@ -110,13 +116,6 @@ export async function checkQuietRunHistory(
     return;
   }
   if (turn) {
-    const row = result?.session;
-    const same = currentSessionId && row?.sessionId === currentSessionId && row.lastRunId === runId;
-    const idle = row?.hasActiveRun === false && !row.activeRunIds?.length;
-    const done = ["done", "failed", "interrupted", "killed", "timeout"].includes(row?.status ?? "");
-    if (!same || !idle || !done || !areUiSessionKeysEquivalent(row.key, sessionKey)) {
-      return;
-    }
     turn.read = turn.activity;
     return void loadChatHistory(state, refresh);
   }

@@ -151,21 +151,17 @@ async function fixture() {
 }
 
 it("renders incoming messages in order while the session list refresh is stalled", async () => {
-  const response = createDeferred<ReturnType<typeof sessionsResult>>();
-  const list = vi.spyOn(h.state.client!, "request").mockReturnValueOnce(response.promise);
+  const visible = vi.waitFor(() => expect(h.pane.textContent).toMatch(/Order placed.*Order paid/s));
+  const response = visible.then(() => sessionsResult([idle], 200));
+  const list = vi.spyOn(h.state.client!, "request").mockReturnValueOnce(response);
   const refreshing = h.sessions.refresh({ agentId: "main", force: true });
-  try {
-    await vi.waitFor(() => expect(list.mock.calls[0]?.[0]).toBe("sessions.list"));
-    const note = { sessionKey: idle.key, state: "final", seq: 0 };
-    for (const content of ["First delivery", "Second delivery"]) {
-      const message = { role: "assistant", content };
-      h.emitGatewayEvent("chat", { ...note, runId: "inject-" + content, message });
-    }
-    await vi.waitFor(() => expect(h.pane.textContent).toMatch(/First delivery.*Second delivery/s));
-  } finally {
-    response.resolve(sessionsResult([idle], 200));
-    await refreshing;
+  await vi.waitFor(() => expect(list.mock.calls[0]?.[0]).toBe("sessions.list"));
+  const note = { sessionKey: idle.key, state: "final", seq: 0 };
+  for (const content of ["Order placed", "Order paid"]) {
+    const message = { role: "assistant", content };
+    h.emitGatewayEvent("chat", { ...note, runId: "inject-" + content, message });
   }
+  await Promise.all([response, refreshing]);
 });
 
 it.each(["previous-terminal", "identity-less"] as const)(

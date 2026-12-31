@@ -226,15 +226,15 @@ async function pendingInterrupt({ empty = false, snapshot = "", text = "Change t
   const tip = snapshot ? {} : { expectedLeafEntryId: empty ? null : "start" };
   const { id, sendRunId } = queued()[0]!;
   const original = { ...capture, ...tip, id, sendRunId, text, sendAttempts: 0, sendState: "held" };
-  const expectDelivery = (leaf: string | null, finished = false) => {
+  const expectDelivery = (leaf: string | null, finished = false, attempts = 1) => {
     if (!leaf) {
       return expect([chat.sends().length, queued()]).toMatchObject([1, [original]]);
     }
     const guard = finished ? { requireIdle: true } : { queueMode: "interrupt" };
-    const target = { sessionKey, sessionId, expectedSessionId: sessionId };
-    const input = { message: text, idempotencyKey: sendRunId, expectedLeafEntryId: leaf };
-    expect(chat.sends()).toMatchObject([{}, { ...guard, ...target, ...input }]);
-    expect(chat.sends()[1]).not.toHaveProperty(finished ? "queueMode" : "requireIdle");
+    const target = { ...guard, sessionKey, sessionId, expectedSessionId: sessionId, message: text };
+    const input = { ...target, idempotencyKey: sendRunId, expectedLeafEntryId: leaf };
+    expect(chat.sends()).toMatchObject([{}, ...Array.from({ length: attempts }, () => input)]);
+    expect(chat.sends().at(-1)).not.toHaveProperty(finished ? "queueMode" : "requireIdle");
     expect(queued()).toEqual([]);
   };
   expectDelivery(null);
@@ -393,22 +393,39 @@ it.each([...fromSeed, ...fromEmpty])("returns to $leaf (empty=$empty)", async ({
   expect(chat.queued()).toMatchObject([{ ...original, text, attachments }]);
 });
 
-const receiptCases = ["refused", "found", "missing", "row 51", "quiet found", "quiet missing"];
-it.each(receiptCases)("checks only the original Interrupt delivery: %s", async (mode) => {
+const receipts = ["model", "refused", "found", "missing", "row 51", "quiet found", "quiet missing"];
+it.each(["busy", ...receipts])("checks only the original Interrupt delivery: %s", async (mode) => {
   const { host, held, sending, original, ...chat } = await pendingInterrupt();
-  const attempted = mode !== "refused";
-  const details = { reason: "active-leaf-changed" };
-  const refusal = gatewayRequestError("INVALID_REQUEST", "Branch changed", { details });
-  host.request.mockImplementationOnce(() => {
+  const busy = mode === "busy";
+  const model = mode === "model";
+  const attempted = !busy && !model && mode !== "refused";
+  const details = { reason: busy ? "chat-session-busy" : "active-leaf-changed" };
+  const code = busy ? "UNAVAILABLE" : "INVALID_REQUEST";
+  const refusal = gatewayRequestError(code, "Refused", { details, retryable: busy });
+  const reject = () => {
     expect.soft(chat.queued()).toMatchObject([{ ...original, sendAttempts: 1 }]);
     throw attempted ? timedOut("chat.send") : refusal;
-  });
+  };
+  const kept = { ...original, sendAttempts: Number(attempted) };
+  const send = vi.fn().mockImplementationOnce(reject).mockResolvedValue(nextAck);
+  const read = vi.fn().mockResolvedValueOnce(currentBranch).mockResolvedValue(completed);
+  host.request.mockImplementation(makeRequestMock({ "chat.send": send, "chat.history": read }));
+  if (model) {
+    updateQueuedMessage(host, original.id, (item) => ({ ...item, sendState: "waiting-model" }));
+    kept.sendState = "failed";
+  }
   held.resolve(attempted ? currentBranch : completed);
-  expect(await sending).toBe(attempted);
+  expect(await sending).toBe(mode !== "refused");
   await vi.dynamicImportSettled();
   const { id, sendRunId } = original;
-  expect(chat.sends()).toMatchObject([{}, { sessionId, idempotencyKey: sendRunId }]);
-  const kept = { ...original, sendAttempts: Number(attempted) };
+  expect(chat.sends()).toMatchObject(model ? [{}] : [{}, { sessionId, idempotencyKey: sendRunId }]);
+  if (busy) {
+    expect(chat.queued()).toMatchObject([original]);
+    await chat.retry();
+    expect(chat.sends()).toHaveLength(2);
+    await chat.retry();
+    return chat.expectDelivery("end", true, 2);
+  }
   const found = mode.endsWith("found") || mode === "row 51";
   const receipt = { runId: sendRunId, state: "consumed", consumedByEventId: "saved" };
   const history = { ...currentBranch, inputReceipts: found ? [receipt] : [] };
@@ -442,6 +459,8 @@ it.each(receiptCases)("checks only the original Interrupt delivery: %s", async (
   if (attempted) {
     expect(reads().at(-1)?.[1]).toMatchObject({ inputRunIds: [sendRunId] });
     expect(restored.chatError || restored.chatQueuedEdit).toBeFalsy();
+  } else {
+    expect(restored.chatQueuedEdit).toMatchObject({ id, draftText: original.text });
   }
   expect(restored.chatQueue).toMatchObject(found ? [] : [kept]);
 });
@@ -450,11 +469,9 @@ const terminal = ["ok", "error", "timeout"];
 it.each(["reconnect", "branch-switch", "reset", ...terminal])("one read: %s", async (reason) => {
   const status = terminal.includes(reason) ? reason : "started";
   const { host, change, check } = await turn({ status });
-  if (reason === "reconnect") {
-    host.connectionEpoch++;
-    change("send");
-  } else if (status === "started") {
-    change(reason);
+  if (status === "started") {
+    host.connectionEpoch += Number(reason === "reconnect");
+    change(reason === "reconnect" ? "send" : reason);
   }
   await check(0, 1);
 });
@@ -469,13 +486,15 @@ it.each(["chat", "agent", "session.tool"])("tracks only this run's %s activity",
   }
   expect(host).toMatchObject({ chatRunId: runId, chatStream: "N" });
   const peer = () => emit(event, event === "chat" ? note : { ...progress, runId: "peer" });
+  const session = event === "chat" ? { ...idle, lastRunId: "other" } : idle;
   host.request.mockResolvedValueOnce(currentBranch);
+  host.request.mockResolvedValueOnce({ ...completed, sessionInfo: session });
   await check(89_999, 0);
   peer();
   await check(1, 1);
   describe.mockImplementationOnce(async () => {
     peer();
-    return { session: idle };
+    return { session };
   });
   await check(30_000, 2, 1);
   const injected = { ...seed, __openclaw: { id: "note" } };
@@ -536,7 +555,7 @@ it.each(recoveries)("recovers only after confirmed settlement: %s", async (mode)
   await check(90_000, 1);
   expect(isChatBusy(host)).toBe(true);
   if (mode !== "missed final" && !retrySettlement) {
-    const identity = [{ lastRunId: undefined }, { lastRunId: "other" }, { sessionId: "other" }];
+    const identity = [{ lastRunId: undefined }, { lastRunId: " " }, { sessionId: "other" }];
     const gaps = [...identity, { hasActiveRun: undefined }, { activeRunIds: [runId] }];
     const rows = [active, active, active, running, ...gaps.map((p) => Object.assign({}, idle, p))];
     probe.mockRejectedValueOnce(new Error("offline"));

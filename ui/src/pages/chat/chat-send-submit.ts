@@ -105,11 +105,7 @@ import {
   retireOutboxPayload,
 } from "./outbox-payloads.ts";
 import { foldPastedTextAttachments } from "./pasted-text-card.ts";
-import {
-  activeQueuedMessageEdit,
-  cancelQueuedMessageEdit,
-  retireEditedQueuedMessageSource,
-} from "./queued-message-edit.ts";
+import * as queueEditor from "./queued-message-edit.ts";
 import {
   chatFailureRunId,
   handleAbortChat,
@@ -175,6 +171,8 @@ async function submitChat(
   if (intent && review?.sendDisabledReason) {
     return undefined;
   }
+  const { activeQueuedMessageEdit, cancelQueuedMessageEdit, retireEditedQueuedMessageSource } =
+    queueEditor;
   const inlineEdit = requestedEditId ? activeQueuedMessageEdit(host) : null;
   if (inlineEdit && inlineEdit.id === requestedEditId && isCapturedInterrupt(inlineEdit.source)) {
     const { sessionKey, agentId, source: expected, draftText: text, mentions } = inlineEdit;

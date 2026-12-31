@@ -154,7 +154,7 @@ export function waitForQueuedChatHistory(
     return undefined;
   }
   const history = getChatHistoryLoadState(host);
-  const { runId, branch } = options?.interrupted ?? {};
+  const { runId, branch, busy } = options?.interrupted ?? {};
   const snapshot = runId && loadChatHistory(host, { reconcileBeforeSend: true, snapshot: {} });
   const branchChange = snapshot || (options?.refreshTarget && pendingChatBranchChange(host));
   const retryRead =
@@ -210,16 +210,16 @@ export function waitForQueuedChatHistory(
       const idle = !run && hasActiveRun === false && !ids?.length;
       const active = run === runId && ids?.length === 1 && ids[0] === run && hasActiveRun !== false;
       let anchor: string | null | undefined;
-      for (let i = original && (idle || active) ? messages?.length : 0; i && !anchor;) {
+      for (let i = original && (idle || (!busy && active)) ? messages?.length : 0; i && !anchor;) {
         const id = readSessionMessageIdentity(messages?.[--i]);
         const matches = idle ? id?.role === "assistant" : id?.id === leaf && tip === leaf;
         anchor = matches && id?.runId === runId && !id.isImported ? id.id : null;
       }
       if (!anchor || !isCapturedInterrupt(current) || !onBranch()) {
         const write = deliveryStateWriter(host, options.storageMode ?? "durable", item.id);
-        const retry = onBranch() && (!sessionId || (original && !idle && !ids?.length));
+        const retry = onBranch() && (!sessionId || (original && !idle && (busy || !ids?.length)));
         if (retry) {
-          branch.set(item.id, runId);
+          branch.set(item.id, { runId, busy });
         }
         const error = t(retry ? "chat.sendErrors.unverified" : "chat.sendErrors.activeLeafChanged");
         return write("held", error) ? (false as const) : ("storage-failed" as const);

@@ -242,10 +242,10 @@ it.each(["hidden pane", "replacement session", "branch switch", "reconnect", "di
       state.currentSessionId = "other";
     } else if (change === "branch switch") {
       state.chatDisplayedLeafEntryId = "other";
-    } else if (change === "reconnect") {
-      state.connectionEpoch++;
-    } else {
+    } else if (change === "disposal") {
       pane.disconnectedCallback();
+    } else {
+      state.connectionEpoch++;
     }
     status.resolve({ session: row });
     await pending;

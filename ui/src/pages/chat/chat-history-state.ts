@@ -99,7 +99,7 @@ export type ChatRefreshSendTarget = {
 
 type ChatHistoryPaneRequests = {
   localTurn?: ReturnType<typeof startLocalTurn> & { read?: { at: number } };
-  interruptRetries: Map<string, string>;
+  interruptRetries: Map<string, { runId: string; busy?: true }>;
   recallInvalidated?: true;
   delayedAck?: { runId: string; sessionId: string; connectionEpoch: number; readAfter: number };
   windowReset?: { isCurrent: () => boolean };

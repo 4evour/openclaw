@@ -257,13 +257,13 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
   if (isCapturedInterrupt(item)) {
     const review = userInitiated && (item.sendState === "held" || item.sendState === "failed");
     const branch = chatHistoryRequests(host).interruptRetries;
-    const runId = branch.get(id);
+    const retry = branch.get(id);
     if (item.sendAttempts) {
       await loadChatHistory(host, { snapshot: { receipt: item.sendRunId }, deferBranches: true });
-    } else if (review && runId && host.connected) {
-      const target = { interrupted: { runId, branch }, routingSessionKey: host.sessionKey };
+    } else if (review && retry && host.connected) {
+      const target = { interrupted: { ...retry, branch }, routingSessionKey: host.sessionKey };
       await deliverChatQueueItem(host, item, { ...target, userInitiated });
-    } else if (review && !runId && beginQueuedMessageEdit(host, id) !== "started") {
+    } else if (review && !retry && beginQueuedMessageEdit(host, id) !== "started") {
       setChatError(host, t("chat.sendErrors.activeLeafChanged"));
     }
     return;

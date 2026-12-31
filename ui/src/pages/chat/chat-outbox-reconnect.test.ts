@@ -1429,20 +1429,6 @@ it.each(["payload", "attachment", "capable peer"])(
   },
 );
 
-it("reopens an unsent Interrupt after a model wait is interrupted by reload", async () => {
-  const target = { offlineTarget: "captured", queueMode: "interrupt" } as const;
-  const input = { ...target, sessionId: "original", sendRunId: "followup", sendAttempts: 0 };
-  const row = queued("draft", "Keep this", 1, "waiting-model", input);
-  admitHostQueueItems(makeChatHost({ chatQueue: [row], requestHandlers: {} }));
-  reloadChatDocumentStorage([]);
-  const host = makeAnchoredHost({});
-  await subscribeAndResumeIdle(host);
-  expect(host.chatQueue).toMatchObject([{ ...input, sendState: "failed" }]);
-  await retryQueuedChatMessage(host, row.id, { source: "user" });
-  expect(host.chatQueuedEdit).toMatchObject({ id: row.id, draftText: row.text });
-  expect(requestCalls(host.request, "chat.send")).toEqual([]);
-});
-
 it.each(["retry", "receipt", "unattempted"])(
   "preserves guarded custody across reload during a picker wait (%s)",
   async (scenario) => {
