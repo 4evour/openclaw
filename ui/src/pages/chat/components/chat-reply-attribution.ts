@@ -5,7 +5,7 @@ import { normalizeMessage } from "../../../lib/chat/message-normalizer.ts";
 import { formatSenderLabel, type SenderIdentity } from "../../../lib/chat/sender-label.ts";
 import { persistedMessageEntryId } from "../chat-thread-items.ts";
 import { isDirectAnswer } from "../chat-turn-boundary.ts";
-import { isOwnSenderGroup, type ChatViewer } from "./chat-message-sender.ts";
+import { isOwnSenderGroup, ownChannelProfile, type ChatViewer } from "./chat-message-sender.ts";
 import type { ReplyPreview, ReplyPreviewLookup } from "./chat-reply-preview.types.ts";
 
 export type ReplyLine = (
@@ -117,7 +117,7 @@ function resolveTarget(
 export function resolveMessageReplyLine(
   message: NormalizedMessage,
   lookup: ReplyPreviewLookup | undefined,
-  userId: string | null | undefined,
+  viewer: ChatViewer,
   shared: boolean | undefined,
 ): ReplyLine {
   if (message.externalReply) {
@@ -133,8 +133,12 @@ export function resolveMessageReplyLine(
     lookup,
     shared ? { replyShared: true } : undefined,
   );
+  const author = ownChannelProfile(line.sender, viewer);
+  if (author) {
+    return { ...line, sender: author, name: author.name };
+  }
   const identity = line.sender?.identity;
-  if (identity?.type === "profile" && identity.id === userId) {
+  if (identity?.type === "profile" && identity.id === viewer.userId) {
     line.name = resolveLocalUserName();
   }
   return line;

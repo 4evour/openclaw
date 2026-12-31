@@ -191,6 +191,13 @@ async function linkDiscordAccount(signal: AbortSignal) {
 }
 
 it("shows only explicitly scoped owner senders without a personal link", async () => {
+  const { discordPlugin } = await loadBundledPluginFacade<{ discordPlugin: ChannelPlugin }>({
+    pluginId: "discord",
+    artifactBasename: "api.js",
+  });
+  setActivePluginRegistry(
+    createTestRegistry([{ pluginId: "discord", source: "test", plugin: discordPlugin }]),
+  );
   const identity = { channelId: "discord", accountId: "default", senderId: "123" };
   config.commands = {
     ownerAllowFrom: [
@@ -198,7 +205,8 @@ it("shows only explicitly scoped owner senders without a personal link", async (
       "456",
       "discord:*",
       "account:discord:other:789",
-      "account:discord:default:123",
+      "account:discord:default:user:123",
+      `discord:${"1".repeat(513)}`,
     ],
   };
   await expect(resolveOwnerChannelSenders(config)).resolves.toEqual([identity]);

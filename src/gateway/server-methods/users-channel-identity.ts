@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Check } from "typebox/value";
 import {
   ErrorCodes,
   errorShape,
@@ -6,8 +7,10 @@ import {
 } from "../../../packages/gateway-protocol/src/index.js";
 import {
   GATEWAY_OWNER_PROFILE_ID,
+  UserChannelIdentitySchema,
   type UsersChannelIdentityResult,
 } from "../../../packages/gateway-protocol/src/schema/users.js";
+import { normalizeAllowFromEntry } from "../../auto-reply/sender-identity.js";
 import { resolveChannelPluginRegistration } from "../../channels/plugins/registry.js";
 import {
   resolveChannelConfigActivationFacts,
@@ -45,17 +48,21 @@ export async function resolveOwnerChannelSenders(cfg: OpenClawConfig) {
     if (!sender || channelId === "account") {
       continue;
     }
-    const plugin = resolveChannelPluginRegistration(channelId)?.plugin;
+    const plugin = resolveChannelPluginRegistration(channelId, { loadedOnly: true })?.plugin;
     if (!plugin) {
       continue;
     }
-    const ids = plugin.commands?.resolveOwnerSenderIds?.(sender) ?? [sender];
     for (const accountId of plugin.config.listAccountIds(cfg)) {
       if (scoped && scoped.accountId !== accountId) {
         continue;
       }
+      const ids =
+        plugin.commands?.resolveOwnerSenderIds?.(sender) ??
+        normalizeAllowFromEntry({ cfg, plugin, accountId, value: sender });
       const variants = ids.map((senderId) => ({ channelId, accountId, senderId }));
-      groups.set(JSON.stringify(variants), variants);
+      if (variants.every((identity) => Check(UserChannelIdentitySchema, identity))) {
+        groups.set(JSON.stringify(variants), variants);
+      }
     }
   }
   const senders: UserChannelIdentity[] = [];

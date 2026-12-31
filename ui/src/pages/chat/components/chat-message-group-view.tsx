@@ -404,7 +404,7 @@ function FramedMessage(props: { frame: MessageGroupFrame; item: GroupMessage; in
       : resolveMessageReplyLine(
           prepared().source.normalizedMessage,
           frame().options.resolveReplyPreview,
-          frame().options.userId,
+          frame().options,
           frame().isPeerGroup || frame().group.replyShared,
         ),
   );

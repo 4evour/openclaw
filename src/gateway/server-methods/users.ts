@@ -426,7 +426,7 @@ export const usersHandlers: GatewayRequestHandlers = {
       const ownerChannelSenders =
         profileId === GATEWAY_OWNER_PROFILE_ID &&
         client.connect.client?.id === GATEWAY_CLIENT_IDS.CONTROL_UI
-          ? await resolveOwnerChannelSenders(cfg)
+          ? await resolveOwnerChannelSenders(cfg).catch(() => undefined)
           : undefined;
       const host = resolveConfiguredGitHubHost(cfg);
       const availability = await prepareUserProfileGitHubAttribution([profileId], {
