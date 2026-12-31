@@ -102,6 +102,11 @@ public struct OpenClawWatchChatDeliveryCommand: Codable, Sendable, Equatable {
         self.body.kind
     }
 
+    public var canSendAgain: Bool {
+        let text = self.text.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        return !["/", "!"].contains(where: text.hasPrefix) && !self.context.deliverySessionKey.contains(":acp:")
+    }
+
     public var expiresAtMs: Int64 {
         let sum = self.submittedAtMs.addingReportingOverflow(OpenClawWatchChatDeliveryCodec.lifetimeMs)
         return sum.overflow ? Int64.max : sum.partialValue
