@@ -366,10 +366,8 @@ export function ownsChatInputHistory(state: ChatState): boolean {
 }
 
 export function invalidateChatInputHistory(state: ChatState, replaceTranscript = true) {
-  const requests = chatHistoryRequests(state);
-  delete requests.localTurn;
-  requests.interruptRetries = new Map();
-  requests.recallInvalidated = true;
+  chatHistoryRequests(state).recallInvalidated = true;
+  Object.assign(chatHistoryRequests(state), { localTurn: undefined, interruptRetries: new Map() });
   if (replaceTranscript) {
     delete state.chatLocalInputHistoryBySession?.[state.sessionKey];
   }

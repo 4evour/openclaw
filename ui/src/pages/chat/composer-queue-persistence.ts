@@ -1,4 +1,6 @@
 import { readOfflineStorageScope } from "../../app/boot-record.ts";
+import { t } from "../../i18n/index.ts";
+import { isCapturedInterrupt } from "../../lib/chat/chat-queue-order.ts";
 import type { ChatQueueItem } from "../../lib/chat/chat-types.ts";
 import {
   INTERRUPTED_SETTINGS_WAIT_ERROR,
@@ -86,10 +88,13 @@ export function serializeQueueItemForScope(
   if (item.attachments?.length && attachments.some((attachment) => attachment === null)) {
     return null;
   }
+  const inFlight = item.sendState === "sending" || item.sendState === "waiting-reconnect";
+  const key = item.sendAttempts ? "chat.queue.checkReceipt" : "chat.sendErrors.reviewDraft";
   const serialized = normalizeStoredQueueItem({
     ...applyStoredChatOutboxScope(item, scope),
     attachments: attachments.length ? attachments : undefined,
     ...(item.sendState === "waiting-model" ? { sendError: INTERRUPTED_SETTINGS_WAIT_ERROR } : {}),
+    ...(inFlight && isCapturedInterrupt(item) ? { sendState: "held", sendError: t(key) } : {}),
   });
   return serialized;
 }
@@ -104,6 +109,9 @@ function queueItemVersionMatches(
   const canonicalExpected = removing
     ? normalizeStoredQueueItem(expected, scope)
     : serializeQueueItemForScope(expected, scope);
+  if (canonicalExpected && isCapturedInterrupt(expected)) {
+    canonicalExpected.sendState = expected.sendState === "sending" ? "held" : expected.sendState;
+  }
   return Boolean(canonicalExpected && sameQueuedDeliveryVersion(stored, canonicalExpected));
 }
 

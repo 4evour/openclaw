@@ -23,10 +23,10 @@ export function isEditableChatQueueItem(item: ChatQueueItem): boolean {
     !item.intent &&
     (item.sendAttempts ?? 0) === 0 &&
     (item.sendState === undefined ||
+      (item.sendState === "held" && isCapturedInterrupt(item)) ||
       item.sendState === "waiting-idle" ||
       item.sendState === "waiting-reconnect" ||
-      item.sendState === "failed" ||
-      (item.sendState === "held" && isCapturedInterrupt(item)))
+      item.sendState === "failed")
   );
 }
 

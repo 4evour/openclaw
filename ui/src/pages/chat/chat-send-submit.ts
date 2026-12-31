@@ -175,6 +175,14 @@ async function submitChat(
   if (intent && review?.sendDisabledReason) {
     return undefined;
   }
+  const inlineEdit = requestedEditId ? activeQueuedMessageEdit(host) : null;
+  if (inlineEdit && inlineEdit.id === requestedEditId && isCapturedInterrupt(inlineEdit.source)) {
+    const { sessionKey, agentId, source: expected, draftText: text, mentions } = inlineEdit;
+    const patch = [{ expected, next: { ...expected, text, mentions, sendState: "held" as const } }];
+    const result = updateStoredChatComposerQueueItems(host, sessionKey, patch, agentId);
+    setChatError(host, result === "committed" ? null : t("chat.queue.editStorageFailed"));
+    return result === "committed" && cancelQueuedMessageEdit(host);
+  }
   const fromComposer = messageOverride == null;
   const previousMentions = host.chatMentions?.map((mention) => ({ ...mention }));
   const previousReplyTarget = host.chatReplyTarget ? { ...host.chatReplyTarget } : null;
@@ -254,16 +262,8 @@ async function submitChat(
       return undefined;
     }
   }
-  const inlineEdit = requestedEditId ? activeQueuedMessageEdit(host) : null;
   if (requestedEditId != null && inlineEdit?.id !== requestedEditId) {
     return undefined;
-  }
-  if (inlineEdit && isCapturedInterrupt(inlineEdit.source)) {
-    const { sessionKey, agentId, source: expected, draftText: text, mentions } = inlineEdit;
-    const patch = [{ expected, next: { ...expected, text, mentions, sendState: "held" as const } }];
-    const result = updateStoredChatComposerQueueItems(host, sessionKey, patch, agentId);
-    setChatError(host, result === "committed" ? null : t("chat.queue.editStorageFailed"));
-    return result === "committed" && cancelQueuedMessageEdit(host);
   }
   const editRevision = inlineEdit?.revision;
   const editIsCurrent = () =>

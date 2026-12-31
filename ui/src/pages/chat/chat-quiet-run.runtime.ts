@@ -23,7 +23,7 @@ export async function checkQuietRunHistory(
   sessions: ApplicationContext["sessions"],
   isCurrent: () => boolean,
 ): Promise<void> {
-  if (!isCurrent() || !state.chatRunId || !state.connected) {
+  if (!isCurrent() || !state.chatRunId) {
     return;
   }
   const load = getChatHistoryLoadState(state);
@@ -32,7 +32,7 @@ export async function checkQuietRunHistory(
     return;
   }
   const turn = localTurn(state);
-  const refresh = { deferBranches: true, snapshot: turn && { quiet: true } };
+  const refresh = { deferBranches: true, snapshot: { quiet: true } };
   const { chatRunId: runId, chatRunStartup: startup } = state;
   const requests = chatHistoryRequests(state);
   const { historyVersion, delayedAck } = requests;
@@ -118,6 +118,7 @@ export async function checkQuietRunHistory(
       return;
     }
     turn.read = turn.activity;
+    return void loadChatHistory(state, refresh);
   }
-  void loadChatHistory(state, refresh);
+  void loadChatHistory(state, { deferBranches: true });
 }

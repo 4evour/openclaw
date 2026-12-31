@@ -188,8 +188,8 @@ function applyPageGatewayEvent(
   isPresented: ChatPanePresentation,
 ): void {
   const local = localTurn(state);
-  const source = asNullableRecord(event.payload);
-  const tracked = local && source?.runId === local.runId && !source.isHeartbeat;
+  const { runId: eventRun, stream, isHeartbeat } = asNullableRecord(event.payload) ?? {};
+  const tracked = local && eventRun === local.runId && !isHeartbeat && stream !== "heartbeat";
   if (event.event === "chat") {
     // SAFETY: Gateway chat payload; its reducer checks run/session identity and normalizes content.
     const incoming = event.payload as ChatEventPayload | undefined;
@@ -393,9 +393,8 @@ function applyPageGatewayEvent(
   if (event.event === "agent" || event.event === "session.tool") {
     // SAFETY: AgentEvent streams; the reducer checks session, sequence, and stream-specific data.
     const payload = event.payload as AgentEventPayload | undefined;
-    const { sessionKey: key, agentId, stream } = payload ?? {};
-    const active = tracked && stream !== "heartbeat";
-    if (active && (!key || uiConversationMatches(state, state.sessionKey, key, agentId))) {
+    const { sessionKey: key, agentId } = payload ?? {};
+    if (tracked && (!key || uiConversationMatches(state, state.sessionKey, key, agentId))) {
       local.activity = { at: performance.now() };
     }
     if (

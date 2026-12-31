@@ -108,11 +108,10 @@ export async function loadChatHistory(
   }
   const method = startup ? "chat.startup" : "chat.history";
   const connection = { ...target, client };
-  const { snapshot, deferredRunId: local } = opts;
-  const deltaCursor = snapshot ? undefined : readChatHistoryCursor(state);
+  const { snapshot: full, deferredRunId: local } = opts;
+  const deltaCursor = full ? undefined : readChatHistoryCursor(state);
   const ids = opts.recovered?.inputRunIds ?? readChatInputRunIds(state);
-  const receipt = snapshot?.receipt;
-  const inputRunIds = receipt && !ids.includes(receipt) ? [receipt] : ids;
+  const inputRunIds = full?.receipt && !ids.includes(full.receipt) ? [full.receipt] : ids;
   const historyKey = (
     cursor: string | undefined,
     history: ReturnType<typeof readChatHistoryState>,
@@ -123,7 +122,7 @@ export async function loadChatHistory(
       method,
       sessionKey,
       requestAgentId,
-      snapshot && [state.currentSessionId, requests.subscriptionGeneration],
+      full && [state.currentSessionId, requests.subscriptionGeneration],
       runIds,
       cursor,
       history?.stateRevision,
@@ -151,7 +150,7 @@ export async function loadChatHistory(
   }
   if (previous.phase === "in-flight") {
     const inFlight = previous;
-    if (snapshot && (inFlight.refresh || inFlight.key !== requestKey)) {
+    if (full && (inFlight.refresh || inFlight.key !== requestKey)) {
       const page = requests.acceptedHistory;
       await inFlight.promise;
       return page && matchesChatSendTarget(state, page) ? loadChatHistory(state, opts) : undefined;
@@ -169,7 +168,7 @@ export async function loadChatHistory(
       return inFlight.refresh.promise;
     }
     if (!opts.supersedeInFlight && !opts.fresh && inFlight.key === requestKey) {
-      return snapshot ? inFlight.request : inFlight.promise;
+      return full ? inFlight.request : inFlight.promise;
     }
     if (opts.supersedeInFlight !== "append" || requests.acceptedHistory) {
       requests.historyVersion++;
@@ -233,7 +232,7 @@ export async function loadChatHistory(
     (recovered) => void loadChatHistory(state, { deferBranches: true, recovered }),
     opts.recovered,
     opts.completedRun?.(),
-    snapshot,
+    full,
   ).then((result) => {
     const current = requests.historyLoad;
     if (current.phase === "in-flight" && current.request === promise) {
@@ -268,7 +267,7 @@ export async function loadChatHistory(
   };
   load.promise = promise.then((result) => load.refresh?.promise ?? result);
   setChatHistoryLoad(state, load);
-  return snapshot ? promise : load.promise;
+  return full ? promise : load.promise;
 }
 
 export function resumePendingChatHistoryLoad(
