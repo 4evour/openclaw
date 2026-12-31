@@ -259,7 +259,7 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
     const branch = chatHistoryRequests(host).interruptRetries;
     const runId = branch.get(id);
     if (item.sendAttempts) {
-      await loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
+      await loadChatHistory(host, { snapshot: { receipt: item.sendRunId }, deferBranches: true });
     } else if (review && runId && host.connected) {
       const next = updateQueuedMessage(host, id, (row) => ({ ...row, sendState: "waiting-idle" }));
       if (!next) {

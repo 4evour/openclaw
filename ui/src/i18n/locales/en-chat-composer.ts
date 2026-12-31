@@ -207,6 +207,8 @@ const catalog = {
       draftStorageFailed:
         "Couldn’t save the previous draft. Keep this tab open or copy it before reloading.",
       reviewEdit: "Review edit",
+      saveDraft: "Save draft",
+      checkReceipt: "Delivery unconfirmed. Retry checks for a receipt without resending.",
       reloadBlocked: "Save or cancel your queued message edit before reloading.",
       memoryOnlyReloadBlocked:
         "This pending message is only saved in this tab. Keep it open until the message is sent, or copy it before discarding and reloading.",

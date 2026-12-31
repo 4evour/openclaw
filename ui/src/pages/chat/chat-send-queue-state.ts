@@ -156,7 +156,7 @@ export function waitForQueuedChatHistory(
   const history = getChatHistoryLoadState(host);
   const { runId, branch } = options?.interrupted ?? {};
   const branchChange = runId
-    ? loadChatHistory(host, { reconcileBeforeSend: true })
+    ? loadChatHistory(host, { reconcileBeforeSend: true, snapshot: {} })
     : options?.refreshTarget && pendingChatBranchChange(host);
   const retryRead =
     item.retryLifecycleRevision !== undefined &&
@@ -202,14 +202,14 @@ export function waitForQueuedChatHistory(
     if (runId && branch && options) {
       const onBranch = () =>
         chatHistoryRequests(host).interruptRetries === branch && !pendingChatBranchChange(host);
-      const raw = history.phase === "in-flight" ? history.quiet?.result : undefined;
-      const { sessionInfo: info, messages } = (typeof loaded === "object" ? loaded : raw) ?? {};
+      const { sessionInfo: info, messages } = typeof loaded === "object" ? loaded : {};
       const { chatRunId: run, chatDisplayedLeafEntryId: leaf } = host;
       const { sessionId: session, activeRunIds: ids, hasActiveRun } = info ?? {};
-      const original = session && session === item.sessionId && host.currentSessionId === session;
+      const inSession = () => host.sessions === sessions && host.currentSessionId === session;
+      const original = session && session === item.sessionId && inSession();
       const idle = !run && hasActiveRun === false && !ids?.length;
       const same = run === runId && ids?.length === 1 && ids[0] === run;
-      const active = same && hasActiveRun !== false && (!raw || info?.activeLeafEntryId === leaf);
+      const active = same && hasActiveRun !== false && info?.activeLeafEntryId === leaf;
       let anchor: string | null | undefined;
       for (let i = original && (idle || active) ? messages?.length : 0; i && !anchor;) {
         const id = readSessionMessageIdentity(messages?.[--i]);
@@ -225,14 +225,9 @@ export function waitForQueuedChatHistory(
         const error = t(retry ? "chat.sendErrors.unverified" : "chat.sendErrors.activeLeafChanged");
         return write("held", error) ? ("failed" as const) : ("storage-failed" as const);
       }
+      const atLeaf = () => host.chatRunId === run && host.chatDisplayedLeafEntryId === leaf;
       options.canDispatch = () =>
-        onBranch() &&
-        connectionIsCurrent() &&
-        ownsTarget() &&
-        host.sessions === sessions &&
-        host.currentSessionId === session &&
-        host.chatRunId === run &&
-        host.chatDisplayedLeafEntryId === leaf;
+        connectionIsCurrent() && ownsTarget() && inSession() && onBranch() && atLeaf();
       return { item: current, expectedLeafEntryId: anchor };
     }
     if (!loaded) {
@@ -358,8 +353,11 @@ export function finishChatDeliveryAdmission(
       routingSessionKey,
       options?.routingSessionKey,
     );
-  const held = isCapturedInterrupt(current) && !(options?.interrupted && options.canDispatch?.());
-  if (!hasValidQueuedRoutingSessionKey(current, scope) || held) {
+  if (isCapturedInterrupt(current) && !(options?.interrupted && options.canDispatch?.())) {
+    const key = current.sendAttempts ? "chat.queue.checkReceipt" : "chat.queue.destinationMismatch";
+    return setState("held", t(key)) ? "pending" : storageFailed();
+  }
+  if (!hasValidQueuedRoutingSessionKey(current, scope)) {
     return setState("held", t("chat.queue.destinationMismatch")) ? "pending" : storageFailed();
   }
   if (

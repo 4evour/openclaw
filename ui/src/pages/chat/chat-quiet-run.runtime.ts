@@ -32,7 +32,7 @@ export async function checkQuietRunHistory(
     return;
   }
   const turn = localTurn(state);
-  const refresh = { deferBranches: true, quiet: turn && { before: load } };
+  const refresh = { deferBranches: true, snapshot: turn && { quiet: true } };
   const { chatRunId: runId, chatRunStartup: startup } = state;
   const requests = chatHistoryRequests(state);
   const { historyVersion, delayedAck } = requests;
@@ -55,7 +55,7 @@ export async function checkQuietRunHistory(
     delete requests.delayedAck;
   }
   if (turn && !turn.read && !early) {
-    if (!turn.acked || now - turn.lastActivity < 90_000 || previous?.readAfter === Infinity) {
+    if (!turn.acked || now - turn.activity.at < 90_000 || previous?.readAfter === Infinity) {
       return;
     }
     turn.read = turn.activity;
@@ -69,10 +69,8 @@ export async function checkQuietRunHistory(
     previous.startup !== startup
   ) {
     const readAfter = turn && previous?.runId === runId ? previous.readAfter : now + 30_000;
-    if (readAfter === Infinity) {
-      return;
-    }
-    previous = { runId, historyVersion, streamLength, startup, readAfter };
+    const pending = readAfter === Infinity ? previous : undefined;
+    previous = pending ?? { runId, historyVersion, streamLength, startup, readAfter };
     probe.observation = previous;
   }
   const normalDeadline = previous.readAfter;
@@ -99,8 +97,7 @@ export async function checkQuietRunHistory(
     result?.session?.activeRunIds?.includes(runId) ||
     !isCurrent() ||
     !ownsConnection() ||
-    localTurn(state) !== turn ||
-    turn?.activity !== activity ||
+    localTurn(state)?.activity !== activity ||
     state.sessionKey !== sessionKey ||
     state.currentSessionId !== currentSessionId ||
     state.chatDisplayedLeafEntryId !== chatDisplayedLeafEntryId ||

@@ -459,6 +459,7 @@ function ChatQueueItem(rowProps: {
     item().sendState === "submitting" ||
     item().sendState === "sending";
   const editing = () => edit()?.editingId === item().id;
+  const saveDraft = () => item().sendState === "held";
   const mentionText = () => edit()?.editingText ?? item().text;
   const mentions = () => edit()?.editingMentions;
   const steerOffered = () =>
@@ -764,7 +765,7 @@ function ChatQueueItem(rowProps: {
             <button
               class="chat-queue__edit-submit"
               type="button"
-              aria-label={t("chat.runControls.sendMessage")}
+              aria-label={t(saveDraft() ? "chat.queue.saveDraft" : "chat.runControls.sendMessage")}
               onClick={() => edit()?.onEditSubmit?.()}
             >
               <Icon name="check" />

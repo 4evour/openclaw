@@ -413,6 +413,12 @@ describe("chat composer queue reordering", () => {
     expect(onQueueRemove).toHaveBeenCalledWith("c");
   });
 
+  it("labels a held Interrupt edit as saving the draft", () => {
+    const queuedEdit = { editingId: "a", onCancel: vi.fn() };
+    const { container } = renderQueue({ queue: items("a", "held"), queuedEdit });
+    expect(find(container, "edit-submit")?.getAttribute("aria-label")).toBe("Save draft");
+  });
+
   it.each([false, true])("routes queue editing on mobile=%s", (mobile) => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(mobile ? "Android" : "Windows");
     const { publishDraft, container, editor, change, submit, cancel } = editFixture("a draft");

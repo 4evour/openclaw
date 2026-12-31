@@ -60,7 +60,6 @@ type ChatHistoryLoadState =
       key: string;
       sessions: ChatHistorySessions;
       idleAppendSequence?: number;
-      quiet?: QuietSnapshot;
       request: Promise<ObservedChatHistoryResult | undefined>;
       promise: Promise<ObservedChatHistoryResult | undefined>;
       refresh?: {
@@ -90,8 +89,6 @@ type ChatHistoryLoadState =
       outcome: ReturnType<typeof classifyControlUiErrorOutcome>;
     } & ChatHistoryLoadRequest);
 
-export type QuietSnapshot = { before: ChatHistoryLoadState; result?: ObservedChatHistoryResult };
-
 type CommittedChatHistory = Extract<ChatHistoryLoadState, { phase: "committed" }>;
 
 export type ChatRefreshSendTarget = {
@@ -101,7 +98,7 @@ export type ChatRefreshSendTarget = {
 };
 
 type ChatHistoryPaneRequests = {
-  localTurn?: ReturnType<typeof startLocalTurn>;
+  localTurn?: ReturnType<typeof startLocalTurn> & { read?: { at: number } };
   interruptRetries: Map<string, string>;
   recallInvalidated?: true;
   delayedAck?: { runId: string; sessionId: string; connectionEpoch: number; readAfter: number };
@@ -169,8 +166,8 @@ export function chatHistoryRequests(owner: object): ChatHistoryPaneRequests {
   return requests;
 }
 
-export function startLocalTurn(runId: string, lastActivity: number, isCurrent: () => boolean) {
-  return { runId, lastActivity, isCurrent, acked: false, deferred: false, read: 0, activity: 1 };
+export function startLocalTurn(runId: string, at: number, isCurrent: () => boolean) {
+  return { runId, isCurrent, activity: { at }, acked: false, deferred: false };
 }
 
 export function localTurn(state: ChatState, defer?: true) {

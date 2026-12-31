@@ -188,6 +188,8 @@ function applyPageGatewayEvent(
   isPresented: ChatPanePresentation,
 ): void {
   const local = localTurn(state);
+  const source = asNullableRecord(event.payload);
+  const tracked = local && source?.runId === local.runId && !source.isHeartbeat;
   if (event.event === "chat") {
     // SAFETY: Gateway chat payload; its reducer checks run/session identity and normalizes content.
     const incoming = event.payload as ChatEventPayload | undefined;
@@ -203,10 +205,8 @@ function applyPageGatewayEvent(
             incoming &&
             uiConversationMatches(state, state.sessionKey, incoming.sessionKey, incoming.agentId),
           );
-          const activity = local && sessionMatches && !asNullableRecord(incoming)?.isHeartbeat;
-          if (activity && !isAssistantHeartbeatAckForDisplay(incoming?.message)) {
-            local.lastActivity = performance.now();
-            local.activity++;
+          if (tracked && sessionMatches && !isAssistantHeartbeatAckForDisplay(incoming?.message)) {
+            local.activity = { at: performance.now() };
           }
           const payload =
             incoming?.state === "final" && sessionMatches
@@ -393,14 +393,10 @@ function applyPageGatewayEvent(
   if (event.event === "agent" || event.event === "session.tool") {
     // SAFETY: AgentEvent streams; the reducer checks session, sequence, and stream-specific data.
     const payload = event.payload as AgentEventPayload | undefined;
-    if (local && payload && !payload.isHeartbeat && payload.stream !== "heartbeat") {
-      const matches = payload.sessionKey
-        ? uiConversationMatches(state, state.sessionKey, payload.sessionKey, payload.agentId)
-        : payload.runId === local.runId;
-      if (matches) {
-        local.lastActivity = performance.now();
-        local.activity++;
-      }
+    const { sessionKey: key, agentId, stream } = payload ?? {};
+    const active = tracked && stream !== "heartbeat";
+    if (active && (!key || uiConversationMatches(state, state.sessionKey, key, agentId))) {
+      local.activity = { at: performance.now() };
     }
     if (
       payload?.stream === "notice" &&

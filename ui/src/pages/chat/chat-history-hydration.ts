@@ -49,7 +49,6 @@ import {
   ownsChatInputHistory,
   ownsHistoryRequest,
   acceptsHistoryResult,
-  type QuietSnapshot,
   resetChatHistoryProjection,
   retireInitialChatSnapshot,
   setChatHistoryLoad,
@@ -295,9 +294,10 @@ export async function hydrateChatHistory(
   recover: (history: RecoveredChatHistory) => void,
   recovered?: RecoveredChatHistory,
   completedRunId?: string,
-  quiet?: QuietSnapshot,
+  snapshot?: { quiet?: boolean },
 ): Promise<ObservedChatHistoryResult | undefined> {
   const requests = chatHistoryRequests(state);
+  const quiet = snapshot?.quiet ? requests.historyLoad : undefined;
   const startup = method === "chat.startup";
   const retry = requests.historyLoad.phase === "failed" ? requests.historyLoad : undefined;
   const pendingOwn = requests.ownInputLookup?.current() ? requests.ownInputLookup : undefined;
@@ -519,7 +519,7 @@ export async function hydrateChatHistory(
     if (startup && !inputRunIds.length && requests.initialHistory?.isCurrent()) {
       inputRunIds = readChatInputRunIds(state);
     }
-    let cursor = quiet ? undefined : readChatHistoryCursor(state);
+    let cursor = snapshot ? undefined : readChatHistoryCursor(state);
     const localReset = requests.windowReset?.isCurrent() ? requests.windowReset : undefined;
     resetOwner = state.chatHistoryCursor ?? localReset;
     const receipt = resetOwner ?? retry;
@@ -577,7 +577,11 @@ export async function hydrateChatHistory(
         }
       }
     }
-    if (!quiet && isHistoryCursor(response) && response.kind === "reset") {
+    if (snapshot && (isHistoryCursor(response) || admission !== requests.subscriptionReady)) {
+      setChatHistoryLoad(state, quiet ?? requests.acceptedHistory ?? { phase: "idle" });
+      return undefined;
+    }
+    if (isHistoryCursor(response) && response.kind === "reset") {
       delete requests.sendTarget;
       beforeReset ??= beforeCursorRead ?? atRead;
       rememberRead();
@@ -592,22 +596,21 @@ export async function hydrateChatHistory(
     if (isHistoryCursor(response) && response.kind === "reset") {
       throw new Error("chat history page request returned a cursor reset");
     }
-    if (quiet) {
-      const info = response.sessionInfo;
-      const active = info && (info.hasActiveRun ?? isSessionRunStateActive(info));
-      const current = admission === requests.subscriptionReady;
-      const page = current && !isHistoryCursor(response) ? response : undefined;
-      const unidentified = active && !info?.activeRunIds?.length;
-      const local = requests.localTurn;
-      if (!page || !local || local.read !== local.activity || unidentified) {
-        quiet.result = page;
-        setChatHistoryLoad(state, quiet.before);
-        return undefined;
-      }
-    }
     const runResponse = response;
     const run = runResponse.inFlightRun;
     const physical = historySessionId(runResponse);
+    const info = quiet && runResponse.sessionInfo;
+    const active = info && (info.hasActiveRun ?? isSessionRunStateActive(info));
+    const local = requests.localTurn;
+    const stale = !local || local.read !== local.activity;
+    if (quiet && (stale || (active && !info?.activeRunIds?.length))) {
+      setChatHistoryLoad(state, quiet);
+      const receipts = response.inputReceipts?.filter(({ runId }) => inputRunIds.includes(runId));
+      if (receipts?.length && physical && physical === state.currentSessionId) {
+        reconcilePendingInputPage(state, undefined, receipts);
+      }
+      return response;
+    }
     if (
       run ||
       (runResponse.sessionInfo && isSessionRunStateActive(runResponse.sessionInfo)) ||

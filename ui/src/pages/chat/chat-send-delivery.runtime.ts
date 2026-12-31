@@ -399,15 +399,12 @@ export async function sendPreparedChatQueueItem(
         const steering = prepared.queueMode === "steer" && isVisible() && hasDirectSessionRun(host);
         const joinsSessionRun = (steering || waitingForInjection) && !host.chatRunId;
         const request = routingSessionKey === undefined ? requestStoredChatSend : requestChatSend;
-        const { currentSessionId, sessions } = host;
-        const resuming = currentSessionId && host.reconnectResumeSessionId === currentSessionId;
+        const { currentSessionId: sessionId, sessions } = host;
+        const resuming = sessionId && host.reconnectResumeSessionId === sessionId;
         const ordinary = !prepared.queueMode && !prepared.intent && !sendingItem.offlineTarget;
         if (ordinary && !ownsRetry && !resuming && !host.chatRunId && isVisible()) {
-          const isCurrent = () =>
-            requestConnectionIsCurrent() &&
-            isVisible() &&
-            host.sessions === sessions &&
-            host.currentSessionId === currentSessionId;
+          const ownsPane = () => host.sessions === sessions && host.currentSessionId === sessionId;
+          const isCurrent = () => requestConnectionIsCurrent() && isVisible() && ownsPane();
           turn = requests.localTurn = startLocalTurn(runId, requestStartedAtMs, isCurrent);
         }
         const ack = await request(host, {
@@ -519,8 +516,7 @@ export async function sendPreparedChatQueueItem(
         if (turn && completed && requests.localTurn === turn) {
           delete requests.localTurn;
         } else if (turn) {
-          turn.runId = ack.runId;
-          turn.acked = true;
+          Object.assign(turn, { runId: ack.runId, acked: true });
         }
         if (!completed && isVisible()) {
           if ((!host.chatRunId && !joinsSessionRun) || prepared.queueMode === "interrupt") {
