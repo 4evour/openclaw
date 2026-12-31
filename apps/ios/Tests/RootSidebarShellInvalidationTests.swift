@@ -1,8 +1,9 @@
-import OpenClawChatUI
+import OpenClawKit
 import SwiftUI
 import Testing
 import UIKit
 @testable import OpenClaw
+@testable import OpenClawChatUI
 
 @MainActor
 struct RootSidebarShellInvalidationTests {
@@ -184,6 +185,7 @@ struct RootSidebarShellInvalidationTests {
     private struct SlideHarness<Detail: View>: View {
         let presentation: RootSidebarPresentation
         var isDrawer = true
+        var slidesPage = false
         var reduceMotion = false
         var isRightToLeft = false
         let detail: Detail
@@ -196,6 +198,7 @@ struct RootSidebarShellInvalidationTests {
                 openingRegion: .edge,
                 reduceMotion: self.reduceMotion,
                 animation: .spring(response: 0.35, dampingFraction: 0.86),
+                slidesPage: self.slidesPage,
                 onShow: {},
                 onHide: {},
                 sidebar: SidebarTarget(),
@@ -206,10 +209,13 @@ struct RootSidebarShellInvalidationTests {
     }
 
     /// Core Animation runs a slide only in a window on screen; a window without a scene lands it at once.
-    private static func present(_ host: UIViewController) throws -> UIWindow {
+    private static func present(
+        _ host: UIViewController,
+        size: CGSize = CGSize(width: 402, height: 874)) throws -> UIWindow
+    {
         let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = host
         window.makeKeyAndVisible()
         self.settle(host.view)
@@ -227,9 +233,16 @@ struct RootSidebarShellInvalidationTests {
         CATransaction.flush()
     }
 
-    static func descendant<Match: UIView>(_: Match.Type, of root: UIView) -> Match? {
-        if let match = root as? Match { return match }
-        return root.subviews.lazy.compactMap { self.descendant(Match.self, of: $0) }.first
+    static func descendant<Match: UIView>(
+        _: Match.Type,
+        of root: UIView,
+        where isMatch: (Match) -> Bool = { _ in true }) -> Match?
+    {
+        if let match = root as? Match, isMatch(match) { return match }
+        for view in root.subviews {
+            if let match = self.descendant(Match.self, of: view, where: isMatch) { return match }
+        }
+        return nil
     }
 
     /// Past the edge it rests on, the card uncovers the sidebar on its other side, and iOS swaps the iPhone
@@ -358,11 +371,13 @@ struct RootSidebarShellInvalidationTests {
         }
     }
 
-    @Test func `a page keeps the touches it still covers while a persistent sidebar opens`() async throws {
+    @Test(arguments: [false, true])
+    func `a page keeps the touches it still covers while a persistent sidebar opens`(slidesPage: Bool) async throws {
         let presentation = RootSidebarPresentation(isPresented: false)
         let host = UIHostingController(rootView: SlideHarness(
             presentation: presentation,
             isDrawer: false,
+            slidesPage: slidesPage,
             detail: NavigationStack { List { Text(verbatim: "Row") } }))
         let window = try Self.present(host)
         defer {
@@ -383,6 +398,105 @@ struct RootSidebarShellInvalidationTests {
         #expect(card.hitTest(nearSidebarEdge, with: nil) == nil)
         #expect(card.hitTest(CGPoint(x: 340, y: 500), with: nil) != nil)
         #expect(presentation.isSettledPresented)
+    }
+
+    /// A chat that resizes on every frame wraps its text and lays out its list each time.
+    @Test(arguments: [false, true], [false, true])
+    func `the chat takes its new width once and slides beside a persistent sidebar`(
+        reverses: Bool,
+        isRightToLeft: Bool) async throws
+    {
+        let model = OpenClawChatViewModel(
+            sessionKey: "main", transport: LocalFixtureChatTransport(fixture: .appleReviewDemo))
+        let text = String(repeating: "Each word can move to another line. ", count: 20)
+        let sender = #","__openclaw":{"id":"own","senderIdentity":{"type":"profile","id":"you"},"senderName":"Me"}"#
+        let messages = try [("user", sender), ("assistant", "")].map { role, author in
+            let json = #"{"role":"\#(role)","content":"\#(text)"\#(author)}"#
+            return try JSONDecoder().decode(OpenClawChatMessage.self, from: Data(json.utf8))
+        }
+        model.sessionPresence.viewerProfileID = "you"
+        model.replaceMessages(messages)
+        let presentation = RootSidebarPresentation(isPresented: false)
+        let host = UIHostingController(rootView: SlideHarness(
+            presentation: presentation,
+            isDrawer: false,
+            slidesPage: true,
+            isRightToLeft: isRightToLeft,
+            detail: NavigationStack {
+                OpenClawChatView(viewModel: model, loadsOnAppear: false, showsComposer: false)
+            }
+            .environment(\.openClawChatPane, presentation.chatPane)))
+        let size = CGSize(width: 900, height: 1400)
+        let window = try Self.present(host, size: size)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            model.detachTransport()
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        let container = try #require(Self.descendant(RootSidebarCardContainerView.self, of: window))
+        let page = try #require(container.content)
+        let list = try #require(Self.descendant(UICollectionView.self, of: page))
+        let column = try #require(Self.descendant(OpenClawChatPaneAnchor.self, of: page, where: { $0.part == .column }))
+        let anchor = try #require(Self.descendant(OpenClawChatPaneAnchor.self, of: list))
+        let ownRow = try #require(sequence(first: anchor as UIView, next: \.superview)
+            .first { $0 is UICollectionViewCell })
+        func shift(_ view: UIView) -> CGFloat {
+            view.layer.presentation()?.affineTransform().tx ?? 0
+        }
+        // Where the reply and the person's own message are drawn, as distances from the leading side.
+        func edges() -> (leading: CGFloat, trailing: CGFloat) {
+            let frame = column.convert(column.bounds, to: window)
+            let reply = shift(page) + shift(list)
+            let own = reply + shift(ownRow)
+            return isRightToLeft
+                ? (size.width - frame.maxX - reply, size.width - frame.minX - own)
+                : (frame.minX + reply, frame.maxX + own)
+        }
+        let start = edges()
+        var layouts: Set<[CGFloat]> = []
+        var leading: [CGFloat] = []
+        var trailing: [CGFloat] = []
+        var touchesOnOwnRow: [Bool] = []
+        func watch(for duration: Duration) async throws {
+            let began = ContinuousClock.now
+            while began.duration(to: .now) < duration {
+                try await Task.sleep(for: .milliseconds(4))
+                layouts.insert([list.bounds.width.rounded(), list.contentSize.height.rounded()])
+                leading.append(edges().leading)
+                trailing.append(edges().trailing)
+                if abs(shift(page)) > 40 {
+                    let center = ownRow.convert(CGPoint(x: ownRow.bounds.midX, y: ownRow.bounds.midY), to: container)
+                    touchesOnOwnRow.append(container.hitTest(center, with: nil) === container)
+                }
+            }
+        }
+        func toggle(_ isPresented: Bool) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { presentation.isPresented = isPresented }
+        }
+        let wide = [list.bounds.width.rounded(), list.contentSize.height.rounded()]
+
+        toggle(true)
+        try await watch(for: .milliseconds(120))
+        // Still on its way, from where it was.
+        #expect(leading.contains { $0 < start.leading + 200 }, "\(leading)")
+        #expect(!presentation.isSettledPresented)
+        if reverses { toggle(false) }
+        try await watch(for: .seconds(1))
+
+        let end = [list.bounds.width.rounded(), list.contentSize.height.rounded()]
+        // A list that reached under the bars on the sidebar's side gives up that strip too.
+        let insets = window.safeAreaInsets
+        let strip = (isRightToLeft ? insets.right : insets.left).rounded()
+        #expect(reverses ? end == wide : end[0] == wide[0] - 316 - strip, "\(wide) \(end) \(insets)")
+        #expect(layouts.count <= 2, "\(layouts)")
+        // Own messages only cross the difference between the two layouts' margins, not the sidebar's width.
+        #expect(trailing.allSatisfy { abs($0 - start.trailing) < 316 / 3 }, "\(trailing)")
+        // The row is drawn away from its views, so nothing in it takes a tap meant for something else.
+        #expect(!touchesOnOwnRow.isEmpty && touchesOnOwnRow.allSatisfy(\.self), "\(touchesOnOwnRow)")
+        #expect(presentation.isSettledPresented == !reverses)
+        #expect((page.layer.animationKeys() ?? []).isEmpty && (ownRow.layer.animationKeys() ?? []).isEmpty)
+        #expect(list.clipsToBounds)
     }
 
     @Test func `a drawer that fades with Reduce Motion still settles`() async throws {
@@ -451,6 +565,50 @@ struct RootSidebarShellInvalidationTests {
         #expect(motion.translation * sign == 316)
         #expect(presentation.isSettledPresented)
         #expect(!presentation.isTracking)
+    }
+
+    /// Keeps its button at one place on screen, like the iPhone Duo's vertical bar.
+    private final class StillBar: UIView {
+        let button = UIView()
+        var translation: () -> CGFloat = { 0 }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            self.button.frame = CGRect(x: 340 - self.translation(), y: 100, width: 44, height: 44)
+        }
+    }
+
+    @Test func `a pan that grabs a sliding card stops the side buttons' own slide`() async throws {
+        let presentation = RootSidebarPresentation(isPresented: false)
+        let motion = RootSidebarCardMotion()
+        let host = UIViewController()
+        host.view.addSubview(motion.containerView)
+        let window = try Self.present(host)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let page = UIView()
+        let bar = StillBar(frame: window.bounds)
+        bar.translation = { [motion] in motion.translation }
+        bar.addSubview(bar.button)
+        page.addSubview(bar)
+        motion.install(content: page)
+        motion.bars = { [bar] }
+        motion.containerView.frame = window.bounds
+        let layout = RootSidebarCardMotion.Layout(
+            openOffset: 308, animates: true, slidesLeft: false, hasVerticalToolbar: true)
+        motion.update(presentation: presentation, isPresented: false, layout: layout, animated: false)
+        window.layoutIfNeeded()
+
+        window.layer.speed = 0.1
+        presentation.isPresented = true
+        motion.update(presentation: presentation, isPresented: true, layout: layout, animated: true)
+        window.layoutIfNeeded()
+        #expect(bar.button.layer.animationKeys()?.isEmpty == false)
+        try await Task.sleep(for: .milliseconds(300))
+        motion.track(dragOffset: 0)
+        #expect((bar.button.layer.animationKeys() ?? []).isEmpty)
     }
 
     @Test func `a pan from rest settles by its own distance beside the side rail`() {

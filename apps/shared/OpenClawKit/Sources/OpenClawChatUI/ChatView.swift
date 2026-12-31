@@ -371,6 +371,7 @@ extension OpenClawChatView {
                 self.composerDock(column: column, bottom: ChatColumnLayout.keyboardPadding(
                     style: self.style, chrome: self.composerChrome, visible: self.isKeyboardVisible))
                     .disabled(self.interactionsDisabled)
+                    .modifier(ChatComposerPaneEdge())
             }
         })
         .overlayPreferenceValue(ChatSlashPanelAnchor.self) { anchors in
@@ -763,6 +764,9 @@ extension OpenClawChatView {
                 }
                 .chatBehaviorProbeScroll()
                 #if os(iOS)
+                .background(alignment: .top) {
+                    ChatPaneAnchor(part: .column).frame(height: 0).chatColumn(self.columnLayout)
+                }
                 .modifier(ChatTranscriptTimeReveal(margin: self.columnLayout.margin))
                 // Off while typing: the keyboard owns that edge, and a pull there should not leave the draft.
                 .modifier(ChatEndPullTracking(isPaused: self.isKeyboardVisible || self.viewModel.isLoading))
@@ -1029,6 +1033,7 @@ extension OpenClawChatView {
                             .padding(.vertical, Layout.messageSpacing / 2)
                     }
                 }
+                .background { if inputs.isOwnMessage(cell) { ChatPaneAnchor(part: .ownMessage) } }
             }
         }
         ForEach(shown[..<split]) { row($0) }
@@ -1508,7 +1513,7 @@ extension OpenClawChatView {
     {
         let actionMessage = inputs.actionMessage(for: msg)
         let isUser = msg.role.lowercased() == "user"
-        let isOwn = isUser && inputs.peers[msg.presentationID] == nil
+        let isOwn = inputs.isOwn(msg)
         #if os(iOS)
         let isAssistant = msg.role.lowercased() == "assistant"
         let session = self.viewModel.currentSessionSnapshot()

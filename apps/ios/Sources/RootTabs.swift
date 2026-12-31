@@ -284,11 +284,14 @@ struct RootTabs: View {
                 openingRegion: self.sidebarOpeningRegion,
                 reduceMotion: self.reduceMotion,
                 animation: self.sidebarAnimation,
+                slidesPage: !isDrawerLayout && self.selectedSidebarDestination == .chat &&
+                    self.isPageRootUncovered && !self.artifactStage.isPresented,
                 onShow: self.showSidebar,
                 onHide: self.hideSidebar,
                 sidebar: self.sidebarColumn(drawerSafeAreaInsets: isDrawerLayout ? proxy.safeAreaInsets : nil),
                 detail: self.sidebarDetailNavigationShell
                     .environment(\.openClawChatArtifactStage, self.artifactStage)
+                    .environment(\.openClawChatPane, self.sidebarPresentation.chatPane)
                     .modifier(RootArtifactPane(
                         stage: self.artifactStage,
                         presentation: self.sidebarPresentation,
@@ -1112,8 +1115,7 @@ extension RootTabs {
         var transaction = Transaction()
         transaction.disablesAnimations = layoutMode == .drawer && self.hasVerticalToolbar
         withTransaction(transaction) {
-            self.sidebarPresentation.isPresented = isVisible
-            self.sidebarPresentation.isSettledPresented = isVisible
+            self.sidebarPresentation.place(isPresented: isVisible)
         }
     }
 
