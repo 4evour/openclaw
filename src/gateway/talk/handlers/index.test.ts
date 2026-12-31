@@ -1185,7 +1185,10 @@ describe("talk.session unified handlers", () => {
     );
     expect(relayCreateInput.forceAgentConsultOnFinalTranscript).toBe(true);
     expect(relayCreateInput.instructions).toContain("tool-backed actions");
-    expect(relayCreateInput.instructions).toContain("Let me check that for you");
+    expect(relayCreateInput.instructions).toContain(
+      "For this acknowledgment only, confirm to the user that you heard the request; never imply checking or doing it.",
+    );
+    expect(relayCreateInput.instructions).not.toContain("Let me check");
     expectRespondOk(createRespond, {
       sessionId: "relay-unified-1",
       relaySessionId: "relay-unified-1",
@@ -2241,7 +2244,10 @@ describe("talk.client.create handler", () => {
       );
       expect(createInput.instructions).toContain("Bounded profile context.");
       expect(createInput.instructions).toContain("tool-backed actions");
-      expect(createInput.instructions).toContain("Let me check that for you");
+      expect(createInput.instructions).toContain(
+        "For this acknowledgment only, confirm to the user that you heard the request; never imply checking or doing it.",
+      );
+      expect(createInput.instructions).not.toContain("Let me check");
       expect(createInput.tools).not.toContainEqual(
         expect.objectContaining({ name: REALTIME_VOICE_DESCRIBE_VIEW_TOOL_NAME }),
       );

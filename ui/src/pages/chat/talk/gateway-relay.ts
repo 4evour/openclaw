@@ -20,6 +20,7 @@ import type { DelayedToolResult, GatewayRelayEvent } from "./gateway-relay-types
 import {
   REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
   REALTIME_VOICE_AGENT_CONTROL_TOOL_NAME,
+  buildRealtimeVoiceAgentConsultWorkingResponse,
   submitRealtimeTalkAgentControl,
   submitRealtimeTalkConsult,
   type RealtimeTalkGatewayRelaySessionResult,
@@ -500,12 +501,7 @@ export class GatewayRelayRealtimeTalkTransport implements RealtimeTalkTransport 
       if (event.forced) {
         await this.submitToolResult(
           callId,
-          {
-            status: "working",
-            tool: REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
-            message:
-              "Tell the person briefly that you are checking, then wait for the final OpenClaw result before answering with the actual result.",
-          },
+          buildRealtimeVoiceAgentConsultWorkingResponse("person"),
           true,
         );
         if (this.completedToolCalls.has(callId)) {

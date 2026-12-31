@@ -2,7 +2,10 @@ import { recoverTerminalReply } from "@openclaw/gateway-client/browser";
 import { asOptionalObjectRecord } from "@openclaw/normalization-core/record-coerce";
 import type { TalkClientToolCallResult } from "../../../../../packages/gateway-protocol/src/schema/channels.js";
 import type { AgentWaitResult as GatewayAgentWaitResult } from "../../../../../src/agents/run-wait.types.js";
-import { REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME } from "../../../../../src/talk/agent-consult-tool.js";
+import {
+  buildRealtimeVoiceAgentConsultWorkingResponse,
+  REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
+} from "../../../../../src/talk/agent-consult-tool.js";
 import {
   buildRealtimeVoiceAgentCancelProviderResult,
   buildRealtimeVoiceAgentControlSpeechMessage,
@@ -522,6 +525,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export {
+  buildRealtimeVoiceAgentConsultWorkingResponse,
   REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
   REALTIME_VOICE_AGENT_CONTROL_TOOL_NAME,
   shouldAutoControlRealtimeVoiceAgentText,

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { RealtimeTranscriptionProviderPlugin } from "../../plugins/types.js";
 import {
+  buildRealtimeInstructions,
   buildTalkTranscriptionConfig,
   resolveConfiguredRealtimeTranscriptionProvider,
 } from "./session-config.js";
@@ -103,4 +104,18 @@ it("uses the Talk streaming provider before the Voice Call provider", async () =
     source: "streaming",
     provider: "keyed",
   });
+});
+
+it("tells Talk to give a brief varied acknowledgment instead of announcing a check", () => {
+  const instructions = buildRealtimeInstructions();
+  expect(instructions).toContain(
+    "When openclaw_agent_consult is in progress: For this acknowledgment only, confirm to the user that you heard the request; never imply checking or doing it.",
+  );
+  expect(instructions).toContain(
+    "Reply in your own words and the user's language, under 8 words; vary naturally and avoid repeating recent acknowledgments.",
+  );
+  expect(instructions).toContain(
+    "Wait for the final OpenClaw result before answering with the actual result.",
+  );
+  expect(instructions).not.toContain("Let me check");
 });

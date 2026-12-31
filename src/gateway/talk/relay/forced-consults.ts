@@ -3,6 +3,7 @@ import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { getRpcSourceForGateway } from "../../../sessions/session-controller.rpc-sources.js";
 import {
   REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
+  buildRealtimeVoiceAgentConsultAcknowledgmentPrompt,
   buildRealtimeVoiceAgentConsultProgressPrompt,
   buildRealtimeVoiceAgentConsultSpeechPrompt,
   buildRealtimeVoiceAgentConsultWorkingResponse,
@@ -34,8 +35,8 @@ import {
 const FORCED_CONSULT_FALLBACK_DELAY_MS = 200;
 const FORCED_CONSULT_RESULT_MAX_CHARS = 1_800;
 
-const FORCED_CONSULT_CHECKING_PROMPT = [
-  "Briefly tell the person that you are checking with OpenClaw.",
+const FORCED_CONSULT_ACKNOWLEDGMENT_PROMPT = [
+  buildRealtimeVoiceAgentConsultAcknowledgmentPrompt("person"),
   "Do not answer the request yet. Wait for the OpenClaw result before giving the actual answer.",
 ].join(" ");
 
@@ -417,7 +418,7 @@ export function submitForcedTalkRealtimeRelayToolResult(
     const submissions: Array<void | Promise<void>> = [];
     if (!suppressResponse && working) {
       speakForcedConsult(session, forcedConsult, () =>
-        session.bridge.sendUserMessage(FORCED_CONSULT_CHECKING_PROMPT),
+        session.bridge.sendUserMessage(FORCED_CONSULT_ACKNOWLEDGMENT_PROMPT),
       );
     } else if (!suppressResponse && text) {
       if (providerOptions || openNativeCallIds.length === 0) {

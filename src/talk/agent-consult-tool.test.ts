@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildRealtimeVoiceAgentConsultChatMessage as buildChatMessage,
   buildRealtimeVoiceSessionInstructions as buildSessionInstructions,
+  buildRealtimeVoiceAgentConsultWorkingResponse as buildWorkingResponse,
   collectRealtimeVoiceAgentConsultVisibleText as collectVisibleText,
   parseRealtimeVoiceAgentConsultArgs as parseArgs,
   REALTIME_VOICE_AGENT_CONSULT_TOOL as consultTool,
@@ -64,6 +65,22 @@ describe("realtime voice agent consult tool", () => {
         { text: "second" },
       ]),
     ).toBe("first\n\nsecond");
+  });
+
+  it("asks for a brief varied acknowledgment instead of announcing a check", () => {
+    const response = buildWorkingResponse("caller");
+    expect(response).toMatchObject({
+      status: "working",
+      tool: consultName,
+    });
+    expect(response.message).toBe(
+      [
+        "For this acknowledgment only, confirm to the caller that you heard the request; never imply checking or doing it.",
+        "Reply in your own words and the user's language, under 8 words; vary naturally and avoid repeating recent acknowledgments.",
+        "Wait for the final OpenClaw result before answering with the actual result.",
+      ].join(" "),
+    );
+    expect(String(response.message)).not.toMatch(/tell .* that you are checking/i);
   });
 
   it("builds byte-stable agent-proxy session instructions", () => {

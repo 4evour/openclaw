@@ -83,13 +83,25 @@ export function buildRealtimeVoiceAgentConsultProgressPrompt(text: string): stri
   ].join("\n");
 }
 
+export function buildRealtimeVoiceAgentConsultAcknowledgmentPrompt(
+  audienceLabel = "person",
+): string {
+  return [
+    `For this acknowledgment only, confirm to the ${audienceLabel} that you heard the request; never imply checking or doing it.`,
+    "Reply in your own words and the user's language, under 8 words; vary naturally and avoid repeating recent acknowledgments.",
+  ].join(" ");
+}
+
 export function buildRealtimeVoiceAgentConsultWorkingResponse(
   audienceLabel = "person",
 ): Record<string, unknown> {
   return {
     status: "working",
     tool: REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
-    message: `Tell the ${audienceLabel} briefly that you are checking, then wait for the final OpenClaw result before answering with the actual result.`,
+    message: [
+      buildRealtimeVoiceAgentConsultAcknowledgmentPrompt(audienceLabel),
+      "Wait for the final OpenClaw result before answering with the actual result.",
+    ].join(" "),
   };
 }
 

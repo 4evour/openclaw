@@ -98,7 +98,7 @@ const WORKING_RESULT = {
   status: "working",
   tool: "openclaw_agent_consult",
   message:
-    "Tell the person briefly that you are checking, then wait for the final OpenClaw result before answering with the actual result.",
+    "For this acknowledgment only, confirm to the person that you heard the request; never imply checking or doing it. Reply in your own words and the user's language, under 8 words; vary naturally and avoid repeating recent acknowledgments. Wait for the final OpenClaw result before answering with the actual result.",
 };
 const CANCELLED_RESULT = {
   status: "cancelled",
@@ -1590,7 +1590,7 @@ describe("talk realtime gateway relay", () => {
     const callId = String(forcedToolCall.callId);
     void submitResult(session, callId, { status: "working" }, { willContinue: true });
     expect(sendUserMessage).toHaveBeenLastCalledWith(
-      "Briefly tell the person that you are checking with OpenClaw. Do not answer the request yet. Wait for the OpenClaw result before giving the actual answer.",
+      "For this acknowledgment only, confirm to the person that you heard the request; never imply checking or doing it. Reply in your own words and the user's language, under 8 words; vary naturally and avoid repeating recent acknowledgments. Do not answer the request yet. Wait for the OpenClaw result before giving the actual answer.",
     );
 
     consultCall(bridgeRequest, "native-item", "native-call", "Can you check this?");
