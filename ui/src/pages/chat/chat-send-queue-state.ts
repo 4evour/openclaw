@@ -154,8 +154,8 @@ export function waitForQueuedChatHistory(
     return undefined;
   }
   const history = getChatHistoryLoadState(host);
-  const interrupted = options?.interrupted;
-  const branchChange = interrupted
+  const { runId, branch } = options?.interrupted ?? {};
+  const branchChange = runId
     ? loadChatHistory(host, { reconcileBeforeSend: true })
     : options?.refreshTarget && pendingChatBranchChange(host);
   const retryRead =
@@ -199,32 +199,34 @@ export function waitForQueuedChatHistory(
     ) {
       return null;
     }
-    if (interrupted && options) {
+    if (runId && branch && options) {
+      const onBranch = () =>
+        chatHistoryRequests(host).interruptRetries === branch && !pendingChatBranchChange(host);
       const raw = history.phase === "in-flight" ? history.quiet?.result : undefined;
-      const { sessionInfo: info, messages = [] } =
-        (typeof loaded === "object" ? loaded : raw) ?? {};
+      const { sessionInfo: info, messages } = (typeof loaded === "object" ? loaded : raw) ?? {};
       const { chatRunId: run, chatDisplayedLeafEntryId: leaf } = host;
       const { sessionId: session, activeRunIds: ids, hasActiveRun } = info ?? {};
       const original = session && session === item.sessionId && host.currentSessionId === session;
       const idle = !run && hasActiveRun === false && !ids?.length;
-      const same = run === interrupted && ids?.length === 1 && ids[0] === run;
+      const same = run === runId && ids?.length === 1 && ids[0] === run;
       const active = same && hasActiveRun !== false && (!raw || info?.activeLeafEntryId === leaf);
       let anchor: string | null | undefined;
-      for (let i = original && (idle || active) ? messages.length : 0; i && !anchor;) {
-        const id = readSessionMessageIdentity(messages[--i]);
+      for (let i = original && (idle || active) ? messages?.length : 0; i && !anchor;) {
+        const id = readSessionMessageIdentity(messages?.[--i]);
         const matches = active ? id?.id === leaf : id?.role === "assistant";
-        anchor = matches && id?.runId === interrupted && !id.isImported ? id.id : null;
+        anchor = matches && id?.runId === runId && !id.isImported ? id.id : null;
       }
-      if (!anchor || !isCapturedInterrupt(current)) {
+      if (!anchor || !isCapturedInterrupt(current) || !onBranch()) {
         const write = deliveryStateWriter(host, options.storageMode ?? "durable", item.id);
-        const retry = !session || (original && !idle && !ids?.length);
+        const retry = onBranch() && (!session || (original && !idle && !ids?.length));
         if (retry) {
-          chatHistoryRequests(host).interruptRetries.set(item.id, interrupted);
+          branch.set(item.id, runId);
         }
         const error = t(retry ? "chat.sendErrors.unverified" : "chat.sendErrors.activeLeafChanged");
         return write("held", error) ? ("failed" as const) : ("storage-failed" as const);
       }
       options.canDispatch = () =>
+        onBranch() &&
         connectionIsCurrent() &&
         ownsTarget() &&
         host.sessions === sessions &&

@@ -256,19 +256,19 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
   }
   if (isCapturedInterrupt(item)) {
     const review = userInitiated && item.sendState === "held";
-    const retries = chatHistoryRequests(host).interruptRetries;
-    const interrupted = retries.get(id);
+    const branch = chatHistoryRequests(host).interruptRetries;
+    const runId = branch.get(id);
     if (item.sendAttempts) {
       await loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
-    } else if (review && interrupted && host.connected) {
+    } else if (review && runId && host.connected) {
       const next = updateQueuedMessage(host, id, (row) => ({ ...row, sendState: "waiting-idle" }));
       if (!next) {
         return setChatError(host, chatOfflineQueueStorageError());
       }
-      retries.delete(id);
-      const options = { interrupted, userInitiated, routingSessionKey: host.sessionKey };
-      await deliverChatQueueItem(host, next, options);
-    } else if (review && !interrupted && beginQueuedMessageEdit(host, id) !== "started") {
+      branch.delete(id);
+      const target = { interrupted: { runId, branch }, routingSessionKey: host.sessionKey };
+      await deliverChatQueueItem(host, next, { ...target, userInitiated });
+    } else if (review && !runId && beginQueuedMessageEdit(host, id) !== "started") {
       setChatError(host, t("chat.sendErrors.activeLeafChanged"));
     }
     return;

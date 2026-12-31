@@ -25,6 +25,7 @@ import {
   pendingChatBranchChange,
   resolveChatRefreshSendLeaf,
   setChatError,
+  startLocalTurn,
 } from "./chat-history-state.ts";
 import { loadChatHistory, refreshChatHistoryAfterRetry } from "./chat-history.ts";
 import { captureChatNativeRuntimeRecovery } from "./chat-model-recovery.runtime.ts";
@@ -61,6 +62,7 @@ import {
 } from "./chat-send-request.ts";
 import { beginChatSending } from "./chat-send-state.ts";
 import {
+  acceptsChatAmbientContext,
   chatOfflineQueueStorageError,
   chatQueueCleanupError,
   reportChatQueueStorageFailure,
@@ -261,8 +263,8 @@ export async function sendPreparedChatQueueItem(
           presentationSessionKey,
         });
       const settledInterrupt = options?.interrupted && !host.chatRunId;
-      if (settledInterrupt && message.startsWith("/")) {
-        return setState("held", t("chat.queue.notSent")) ? "failed" : storageFailed();
+      if (settledInterrupt && !acceptsChatAmbientContext(message)) {
+        return setState("held", t("chat.sendErrors.reviewDraft")) ? "failed" : storageFailed();
       }
       if (options?.target) {
         const access = readChatCommandTargetAccess(host, options.target);
@@ -406,8 +408,7 @@ export async function sendPreparedChatQueueItem(
             isVisible() &&
             host.sessions === sessions &&
             host.currentSessionId === currentSessionId;
-          turn = { runId, lastActivity: requestStartedAtMs, isCurrent, activity: 0 };
-          requests.localTurn = turn;
+          turn = requests.localTurn = startLocalTurn(runId, requestStartedAtMs, isCurrent);
         }
         const ack = await request(host, {
           message,

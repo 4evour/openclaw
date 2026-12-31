@@ -592,12 +592,12 @@ export async function hydrateChatHistory(
     if (isHistoryCursor(response) && response.kind === "reset") {
       throw new Error("chat history page request returned a cursor reset");
     }
-    const info = response.sessionInfo;
-    const active = info && isSessionRunStateActive(info);
     if (quiet) {
+      const info = response.sessionInfo;
+      const active = info && (info.hasActiveRun ?? isSessionRunStateActive(info));
       const current = admission === requests.subscriptionReady;
       const page = current && !isHistoryCursor(response) ? response : undefined;
-      const unidentified = (active || info?.hasActiveRun) && !info?.activeRunIds?.length;
+      const unidentified = active && !info?.activeRunIds?.length;
       const local = requests.localTurn;
       if (!page || !local || local.read !== local.activity || unidentified) {
         quiet.result = page;
@@ -610,7 +610,7 @@ export async function hydrateChatHistory(
     const physical = historySessionId(runResponse);
     if (
       run ||
-      active ||
+      (runResponse.sessionInfo && isSessionRunStateActive(runResponse.sessionInfo)) ||
       (physical !== state.currentSessionId &&
         (physical !== null || !isHistoryCursor(runResponse))) ||
       (!state.chatDisplayedLeafEntryId &&

@@ -24,6 +24,7 @@ suite.define(() => {
     const page = await newChatPage(suite, {
       locale: "en-US",
       serviceWorkers: "block",
+      reducedMotion: "reduce",
       viewport: { height: 900, width: 1280 },
     });
     const sessionKey = "agent:main:main";
@@ -185,7 +186,8 @@ suite.define(() => {
       });
       await expectImageStillVisible("02-before-ack");
       expect(await gateway.getRequests("chat.history")).toHaveLength(histories);
-      if (order !== "post-turn") {
+      const midTurn = order !== "post-turn";
+      if (midTurn) {
         await gateway.emitGatewayEvent("sessions.changed", { ...sessionEvent, reason: "compact" });
         await gateway.waitForRequest("chat.history", { after: histories });
         await expect.poll(() => requested.has("metadata")).toBe(true);
@@ -211,20 +213,11 @@ suite.define(() => {
         reason: "send",
       });
       await expectImageStillVisible("02-after-ack");
-      expect(await gateway.getRequests("chat.history")).toHaveLength(
-        histories + Number(order !== "post-turn"),
-      );
-      const answer = {
-        role: "assistant",
-        content: "Image received.",
-        __openclaw: { id: "reply", seq: 2, runId },
-      };
-      await gateway.emitGatewayEvent("chat", {
-        sessionKey,
-        runId,
-        state: "final",
-        message: answer,
-      });
+      expect(await gateway.getRequests("chat.history")).toHaveLength(histories + Number(midTurn));
+      const reply = { id: "reply", seq: 2, runId };
+      const answer = { role: "assistant", content: "Image received.", __openclaw: reply };
+      const final = { sessionKey, runId, state: "final", message: answer };
+      await gateway.emitGatewayEvent("chat", final);
       await gateway.waitForRequest("chat.history", { after: refreshes });
 
       const canonical = {

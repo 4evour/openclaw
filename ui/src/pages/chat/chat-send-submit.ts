@@ -45,6 +45,7 @@ import {
   replaceExistingChatGoal,
 } from "./chat-goals.ts";
 import {
+  chatHistoryRequests,
   getChatRefreshSendTarget,
   isInitialChatHistoryUnavailable,
   localTurn,
@@ -197,6 +198,7 @@ async function submitChat(
   const createdAt = performance.timeOrigin + submittedAtMs;
   const submittedSessionKey = host.sessionKey;
   const submittedSessionId = host.currentSessionId;
+  const branch = chatHistoryRequests(host).interruptRetries;
   const inlineFailures = readChatFailureEvidence(host, submittedSessionKey)?.pending;
   const supersededFailureRunId = recoveryRunId ?? chatFailureRunId(host.chatRunError, review);
   const submittedConnectionIsCurrent = captureChatConnectionOwner(host, false);
@@ -687,8 +689,8 @@ async function submitChat(
       allowFollowUpDuringRun && !keepsOfflineOrder ? followUpMode : undefined;
     const held = inlineEdit && isCapturedInterrupt(inlineEdit.source);
     const turn = activeRunQueueMode === "interrupt" ? localTurn(host) : undefined;
-    const interrupted =
-      !connectionBound && !recoveryRunId && turn?.deferred ? turn.runId : undefined;
+    const runId = !connectionBound && !recoveryRunId && turn?.deferred ? turn.runId : undefined;
+    const interrupted = runId ? { runId, branch } : undefined;
     const capture = !intent && !recoveryRunId && (held || interrupted || !activeRunQueueMode);
     const queuedText = trimHumanMentions(quotedMessage, effectiveMentions);
     if (!queuedText.text && !attachments) {

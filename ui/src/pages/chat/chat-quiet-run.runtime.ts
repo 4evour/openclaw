@@ -54,7 +54,7 @@ export async function checkQuietRunHistory(
   if (delayedAck && !early) {
     delete requests.delayedAck;
   }
-  if (turn && turn.read === undefined && !early) {
+  if (turn && !turn.read && !early) {
     if (!turn.acked || now - turn.lastActivity < 90_000 || previous?.readAfter === Infinity) {
       return;
     }
@@ -69,6 +69,9 @@ export async function checkQuietRunHistory(
     previous.startup !== startup
   ) {
     const readAfter = turn && previous?.runId === runId ? previous.readAfter : now + 30_000;
+    if (readAfter === Infinity) {
+      return;
+    }
     previous = { runId, historyVersion, streamLength, startup, readAfter };
     probe.observation = previous;
   }
@@ -113,9 +116,8 @@ export async function checkQuietRunHistory(
     const row = result?.session;
     const same = currentSessionId && row?.sessionId === currentSessionId && row.lastRunId === runId;
     const idle = row?.hasActiveRun === false && !row.activeRunIds?.length;
-    const terminal = ["done", "failed", "interrupted", "killed", "timeout"];
-    const ended = terminal.includes(row?.status ?? "");
-    if (!same || !idle || !ended || !areUiSessionKeysEquivalent(row.key, sessionKey)) {
+    const done = ["done", "failed", "interrupted", "killed", "timeout"].includes(row?.status ?? "");
+    if (!same || !idle || !done || !areUiSessionKeysEquivalent(row.key, sessionKey)) {
       return;
     }
     turn.read = turn.activity;

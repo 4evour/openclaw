@@ -322,6 +322,7 @@ const catalog = {
         "Queued attachments are missing or unreadable. This may be a stale copy from another tab. Check the conversation, then discard this row and attach the files again if needed. No new message was sent.",
       activeLeafChanged: "The conversation changed. Check the current branch and try again.",
       unverified: "Couldn’t verify this conversation. Choose Retry.",
+      reviewDraft: "Not sent. Choose Retry to open this draft for review.",
     },
     outboxRecoveryStorageFailed:
       "Couldn’t access your saved messages. Reload to try again. Do not clear browser site data if you want to keep them.",
