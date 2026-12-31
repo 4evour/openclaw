@@ -13,20 +13,62 @@ import {
   resolveChannelConfigActivationFacts,
   resolveChannelConfigRecord,
 } from "../../config/channel-config-activation.js";
+import { parseAccountQualifiedCommandOwner } from "../../config/command-owner-selectors.js";
+import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { createDeferredCore } from "../../shared/deferred.js";
 import { UserChannelIdentityConflictError } from "../../state/user-channel-identities.js";
 import {
   changeCanonicalUserChannelIdentity,
   listCanonicalUserChannelIdentities,
+  readCanonicalUserChannelIdentityProfileId,
 } from "../../state/user-channel-identity-operations.js";
+import type { UserChannelIdentity } from "../../state/user-profiles.types.js";
 import { cancelChannelLinkCode, issueChannelLinkCode } from "../channel-link-codes.js";
 import { readChannelNotificationUnreachableReason } from "../channel-notification-reachability.js";
 import { resolveLinkedRoleDmAccess } from "../channel-operator-authority.js";
-import { readOwnerChannelDisplay, updateOwnerChannelDisplay } from "../owner-channel-display.js";
 import { createProviderBrowserAuthSession } from "../provider-browser-auth.js";
 import { preparePersonalProfileAction } from "./personal-profile-authorization.js";
 import type { GatewayRequestHandlers } from "./types.js";
 import { defineValidatedGatewayMethod } from "./validation.js";
+
+export async function resolveOwnerChannelSenders(cfg: OpenClawConfig) {
+  const groups = new Map<string, UserChannelIdentity[]>();
+  for (const entry of cfg.commands?.ownerAllowFrom ?? []) {
+    const value = String(entry).trim();
+    const colon = value.indexOf(":");
+    if (value.includes("*") || colon < 1) {
+      continue;
+    }
+    const scoped = parseAccountQualifiedCommandOwner(value);
+    const channelId = scoped?.channelId ?? value.slice(0, colon).toLowerCase();
+    const sender = scoped?.senderId ?? value.slice(colon + 1).trim();
+    if (!sender || channelId === "account") {
+      continue;
+    }
+    const plugin = resolveChannelPluginRegistration(channelId)?.plugin;
+    if (!plugin) {
+      continue;
+    }
+    const ids = plugin.commands?.resolveOwnerSenderIds?.(sender) ?? [sender];
+    for (const accountId of plugin.config.listAccountIds(cfg)) {
+      if (scoped && scoped.accountId !== accountId) {
+        continue;
+      }
+      const variants = ids.map((senderId) => ({ channelId, accountId, senderId }));
+      groups.set(JSON.stringify(variants), variants);
+    }
+  }
+  const senders: UserChannelIdentity[] = [];
+  for (const variants of groups.values()) {
+    const links = await Promise.all(
+      variants.map((identity) => readCanonicalUserChannelIdentityProfileId(identity)),
+    );
+    if (!links.some(Boolean)) {
+      senders.push(...variants);
+    }
+  }
+  return senders;
+}
 
 type Pending = {
   requestId: string;
@@ -47,30 +89,16 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
     validateUsersChannelIdentityParams,
     async (options) => {
       try {
-        const { params, context, client } = options;
-        const sharedWrite =
-          client?.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID &&
-          (params.action === "code" || params.action === "disconnect");
-        const action = await preparePersonalProfileAction(
-          options,
-          sharedWrite ? "operator.write" : "operator.sessions.read",
-        );
-        const displayOnly = action.owner === GATEWAY_OWNER_PROFILE_ID;
-        if (
-          displayOnly &&
-          params.action !== "status" &&
-          params.action !== "code" &&
-          params.action !== "disconnect"
-        ) {
+        const action = await preparePersonalProfileAction(options, "operator.sessions.read");
+        if (action.owner === GATEWAY_OWNER_PROFILE_ID) {
           throw new Error("Sign in with your own profile to link a channel account.");
         }
+        const { params, context, client } = options;
         const resolveChannelPlugin = (channelId: string) =>
           resolveChannelPluginRegistration(channelId, {
             loadedOnly: resolveChannelConfigRecord(context.getRuntimeConfig(), channelId) === null,
           })?.plugin;
-        const links = displayOnly
-          ? (await readOwnerChannelDisplay()).map((identity) => ({ identity }))
-          : await listCanonicalUserChannelIdentities(action.owner);
+        const links = await listCanonicalUserChannelIdentities(action.owner);
         action.assertCurrent();
         if (params.action === "status") {
           const linksByChannel = new Map<string, Map<string, typeof links>>();
@@ -110,35 +138,30 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
               return await Promise.all(
                 [...ids].map(async (accountId) => {
                   const linked = byAccount?.get(accountId) ?? [];
-                  const unreachable = displayOnly
-                    ? []
-                    : linked.flatMap(({ identity }) => {
-                        const reason = readChannelNotificationUnreachableReason(
-                          context.getRuntimeConfig(),
-                          identity,
-                        );
-                        return reason ? [{ senderId: identity.senderId, reason }] : [];
-                      });
+                  const unreachable = linked.flatMap(({ identity }) => {
+                    const reason = readChannelNotificationUnreachableReason(
+                      context.getRuntimeConfig(),
+                      identity,
+                    );
+                    return reason ? [{ senderId: identity.senderId, reason }] : [];
+                  });
                   return {
                     channelId,
                     label: channelPlugin?.meta.label || channelId,
                     accountId,
-                    available:
-                      !displayOnly &&
-                      Boolean(
-                        await channelPlugin?.identityLink?.prepare(
-                          context.getRuntimeConfig(),
-                          accountId,
-                        ),
+                    available: Boolean(
+                      await channelPlugin?.identityLink?.prepare(
+                        context.getRuntimeConfig(),
+                        accountId,
                       ),
+                    ),
                     senderIds: linked.map((link) => link.identity.senderId),
-                    roleDmAccess:
-                      !displayOnly && linked[0]
-                        ? await resolveLinkedRoleDmAccess(
-                            context.getRuntimeConfig(),
-                            linked[0].identity,
-                          )
-                        : undefined,
+                    roleDmAccess: linked[0]
+                      ? await resolveLinkedRoleDmAccess(
+                          context.getRuntimeConfig(),
+                          linked[0].identity,
+                        )
+                      : undefined,
                     unreachable: unreachable.length > 0 ? unreachable : undefined,
                   };
                 }),
@@ -175,14 +198,10 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
         if (params.action === "disconnect") {
           cancel(key);
           cancelChannelLinkCode({ profileId: action.owner, channelId, accountId });
-          if (displayOnly) {
-            await updateOwnerChannelDisplay({ channelId, accountId }, null, action.assertCurrent);
-          } else {
-            for (const link of linked) {
-              await changeCanonicalUserChannelIdentity("unlink", action.owner, link.identity, {
-                assertCurrent: action.assertCurrent,
-              });
-            }
+          for (const link of linked) {
+            await changeCanonicalUserChannelIdentity("unlink", action.owner, link.identity, {
+              assertCurrent: action.assertCurrent,
+            });
           }
           options.respond(true, { status: "ready" } satisfies UsersChannelIdentityResult);
           return;
@@ -194,12 +213,7 @@ export const usersChannelIdentityHandlers: GatewayRequestHandlers = {
           if (!plugin?.config.listAccountIds(context.getRuntimeConfig()).includes(accountId)) {
             throw new Error("This channel account is not configured on this Gateway.");
           }
-          const issued = issueChannelLinkCode({
-            profileId: action.owner,
-            channelId,
-            accountId,
-            ...(displayOnly ? { displayOnly: true } : {}),
-          });
+          const issued = issueChannelLinkCode({ profileId: action.owner, channelId, accountId });
           options.respond(true, {
             status: "pending",
             ...issued,

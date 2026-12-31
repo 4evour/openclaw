@@ -4,7 +4,6 @@ import {
   reduceSessionProjection,
 } from "@openclaw/gateway-client/browser";
 import type { MessageReactionSummary, ProgressCard } from "@openclaw/gateway-protocol";
-import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { createSignal } from "solid-js";
 import { removePrivateCommandDisplay } from "../../../../src/shared/private-command-display.js";
 import type { GatewaySessionRow, ModelCatalogEntry } from "../../api/types.ts";
@@ -331,25 +330,6 @@ type CachedChatSessionSnapshot = {
 };
 
 export type ChatMessageCache = Map<string, CachedChatSessionSnapshot>;
-
-export function hasChannelAuthor(row: unknown) {
-  const meta = asOptionalRecord(asOptionalRecord(row)?.["__openclaw"]);
-  const original = asOptionalRecord(asOptionalRecord(meta?.replyToMessage)?.message);
-  return [meta, asOptionalRecord(original?.["__openclaw"])].some(
-    (source) => asOptionalRecord(source?.senderIdentity)?.type === "observation",
-  );
-}
-
-export function retireCachedChannelDisplay(cache: ChatMessageCache | undefined) {
-  if (!cache) {
-    return;
-  }
-  for (const [key, { snapshot }] of cache) {
-    if (snapshot.messages.some(hasChannelAuthor)) {
-      deleteChatSnapshot(cache, key, "cache-eviction");
-    }
-  }
-}
 
 export function retireCachedPrivateDisplay(cache: ChatMessageCache | undefined): void {
   for (const [key, cached] of cache ?? []) {

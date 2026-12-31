@@ -5,6 +5,7 @@ import { normalizeMessage } from "../../../lib/chat/message-normalizer.ts";
 import { formatSenderLabel, type SenderIdentity } from "../../../lib/chat/sender-label.ts";
 import { persistedMessageEntryId } from "../chat-thread-items.ts";
 import { isDirectAnswer } from "../chat-turn-boundary.ts";
+import { isOwnSenderGroup, type ChatViewer } from "./chat-message-sender.ts";
 import type { ReplyPreview, ReplyPreviewLookup } from "./chat-reply-preview.types.ts";
 
 export type ReplyLine = (
@@ -19,32 +20,6 @@ export type ReplyLine = (
 };
 
 export const NO_REPLY_LINE: ReplyLine = { state: "hidden" };
-
-type ReplyViewer = { userId?: string | null; userName?: string | null; userAvatar?: string | null };
-
-export function confirmedProfileSender(
-  sender: SenderIdentity | undefined,
-  viewer: ReplyViewer,
-): SenderIdentity | undefined {
-  const id = sender?.displayProfileId;
-  if (!id || id !== viewer.userId) {
-    return undefined;
-  }
-  return {
-    id,
-    identity: { type: "profile", id },
-    name: resolveLocalUserName({ name: viewer.userName }),
-    profileAvatarUrl: viewer.userAvatar ?? undefined,
-  };
-}
-
-export function presentReplyLine(line: ReplyLine, viewer: ReplyViewer): ReplyLine {
-  const sender = confirmedProfileSender(line.sender, viewer);
-  if (!sender) {
-    return line;
-  }
-  return { ...line, sender, name: sender.name };
-}
 
 export function splitReplyName(name: string): { first: string; rest: string } {
   const match = /^(\S+)(\s.*)$/su.exec(name);
@@ -173,6 +148,7 @@ export function resolveGroupReplyLine(
     >,
   lookup?: ReplyPreviewLookup,
   replyMessages: MessageGroup["messages"] = group.messages,
+  viewer?: ChatViewer,
 ): ReplyLine {
   if (group.role !== "assistant") {
     return NO_REPLY_LINE;
@@ -195,7 +171,9 @@ export function resolveGroupReplyLine(
     const sender = source && normalizeMessage(source.message).sender;
     if (
       source &&
-      sender?.displayProfileId &&
+      viewer &&
+      sender?.identity?.type === "observation" &&
+      isOwnSenderGroup({ sender }, viewer) &&
       isDirectAnswer({ ...group, replyToMessage: source })
     ) {
       return NO_REPLY_LINE;

@@ -6,6 +6,7 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { normalizeNullableString } from "@openclaw/normalization-core/string-coerce";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../../packages/gateway-protocol/src/schema/user-profile-constants.js";
 import { registerListener } from "../../../src/shared/listeners.js";
 import { roleScopesAllow } from "../../../src/shared/operator-scope-compat.js";
 import type { EventLogEntry } from "../api/event-log.ts";
@@ -73,6 +74,17 @@ import {
 } from "./settings.ts";
 import { scheduleStaleChunkReload } from "./stale-chunk-reload.ts";
 import { readPresenceEntries, resolveSelfPresenceUser } from "./user-profile.ts";
+
+function affectsOwnerSenders(paths: unknown) {
+  return (
+    !Array.isArray(paths) ||
+    paths.some(
+      (path) =>
+        typeof path !== "string" ||
+        /^(?:channels|commands(?:\.ownerAllowFrom)?)(?:\.|$)/.test(path),
+    )
+  );
+}
 
 export function createApplicationGateway(
   initialSettings: ReturnType<typeof loadSettings>,
@@ -309,10 +321,16 @@ export function createApplicationGateway(
     } else if (event.event === "presence") {
       selfProfile.applyPresence(event.payload);
     } else if (
-      event.event === "sessions.changed" &&
-      asOptionalRecord(event.payload)?.reason === "profile-identity"
+      (event.event === "sessions.changed" &&
+        asOptionalRecord(event.payload)?.reason === "profile-identity") ||
+      (event.event === "config.changed" &&
+        (!snapshot.selfUser || snapshot.selfUser.id === GATEWAY_OWNER_PROFILE_ID) &&
+        affectsOwnerSenders(asOptionalRecord(event.payload)?.changedPaths))
     ) {
       selfProfile.invalidate();
+      if (snapshot.selfUser?.ownerChannelSenders) {
+        setSnapshot({ selfUser: { ...snapshot.selfUser, ownerChannelSenders: undefined } });
+      }
       refreshSelfProfile();
     }
     if (!isCurrentClient(eventClient) || eventLogListeners.size === 0) {
@@ -565,7 +583,10 @@ export function createApplicationGateway(
             ) ?? undefined,
         });
         void deferredIntents.flush();
-        if (isCurrentClient(nextClient) && !snapshot.selfUser) {
+        if (
+          isCurrentClient(nextClient) &&
+          (!snapshot.selfUser || snapshot.selfUser.id === GATEWAY_OWNER_PROFILE_ID)
+        ) {
           refreshSelfProfile();
         }
         canvasSurface.start(nextClient, canvasLeaseGeneration, canvasPluginSurfaceUrl ?? undefined);

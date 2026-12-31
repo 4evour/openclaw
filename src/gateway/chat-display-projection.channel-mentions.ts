@@ -1,13 +1,10 @@
-import { asOptionalRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
-import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/user-profile-constants.js";
+import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { findMarkdownCodeSpans } from "../../packages/markdown-core/src/markdown-code-regions.js";
 import { decodeRequesterOrigin } from "../agents/requester-origin.js";
 import { getChannelPlugin } from "../channels/plugins/index.js";
 import type { ChannelDisplayMention } from "../channels/plugins/types.core.js";
 import { escapeHtml } from "../shared/html-escape.js";
 import { readCanonicalUserChannelIdentityProfileId } from "../state/user-channel-identity-operations.js";
-import { projectChatHistoryWithReplies } from "./chat-history-reply-messages.js";
-import { projectOwnerChannelDisplay } from "./owner-channel-display.js";
 import type { GatewayClient, GatewayRequestContext } from "./server-methods/types.js";
 
 const MAX_LINK_LOOKUPS = 20;
@@ -82,14 +79,7 @@ export function createChannelMentionProjector(
   sessionKey: string,
 ) {
   return {
-    project: async (input: unknown[]): Promise<unknown[]> => {
-      const messages =
-        client?.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID
-          ? input.every(isRecord) &&
-            input.some((row) => asOptionalRecord(row["__openclaw"])?.replyToMessage)
-            ? await projectChatHistoryWithReplies(input, projectOwnerChannelDisplay)
-            : await projectOwnerChannelDisplay(input)
-          : input;
+    project: async (messages: unknown[]): Promise<unknown[]> => {
       const reads = new Map<string, Promise<string | undefined>>();
       let profiles = new Map<string, string | undefined>();
       const names = new Map<string, string>();

@@ -6,7 +6,6 @@ import {
   GATEWAY_CLIENT_CAPS,
   hasGatewayClientCap,
 } from "../../packages/gateway-protocol/src/client-info.js";
-import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/user-profile-constants.js";
 import {
   readTranscriptDisplayPosition,
   type TranscriptDisplayPosition,
@@ -25,7 +24,6 @@ import { isPendingAssistantError } from "./chat-display-projection.core.js";
 import { prepareForwardedMessageCronJobNameResolver } from "./chat-display-projection.cron.js";
 import { readPluginSteeringId } from "./chat-display-projection.history.js";
 import { projectChatDisplayMessage } from "./chat-display-projection.js";
-import { withOwnerChannelDisplay } from "./owner-channel-display.js";
 import type { GatewayBroadcastToConnIdsFn } from "./server-broadcast-types.js";
 import type {
   SessionEventSubscriberRegistry,
@@ -71,16 +69,13 @@ function hasCompleteTranscriptTarget(update: InternalSessionTranscriptUpdate): b
   );
 }
 
-type TranscriptBroadcastParams = {
-  isOwnerChannelMessage?: (message: unknown) => boolean;
+export function createTranscriptUpdateBroadcastHandler(params: {
   broadcastToConnIds: GatewayBroadcastToConnIdsFn;
   sessionEventSubscribers: SessionEventSubscribers;
   sessionMessageSubscribers: SessionMessageSubscribers;
   getSessionRowProjection?: () => SessionRowProjection | undefined;
   resolveGatewayContext?: GatewayContextResolver;
-};
-
-export function createTranscriptUpdateBroadcastHandler(params: TranscriptBroadcastParams) {
+}) {
   const broadcastQueues = new Map<
     string,
     {
@@ -339,7 +334,13 @@ function resolveSessionEventAudience(
 }
 
 async function handleTranscriptUpdateBroadcast(
-  params: TranscriptBroadcastParams,
+  params: {
+    broadcastToConnIds: GatewayBroadcastToConnIdsFn;
+    sessionEventSubscribers: SessionEventSubscribers;
+    sessionMessageSubscribers: SessionMessageSubscribers;
+    getSessionRowProjection?: () => SessionRowProjection | undefined;
+    resolveGatewayContext?: GatewayContextResolver;
+  },
   update: InternalSessionTranscriptUpdate,
   capturedAgentScope: SessionEventAgentScope | undefined,
   projection: SessionRowProjection | undefined,
@@ -533,8 +534,9 @@ async function handleTranscriptUpdateBroadcast(
       publicationFailed = true;
     }
   }
-  const input = message === undefined ? [] : [message];
-  const resolveCronJobName = await prepareForwardedMessageCronJobNameResolver(input);
+  const resolveCronJobName = await prepareForwardedMessageCronJobNameResolver(
+    message === undefined ? [] : [message],
+  );
   await withPreparedEventRow(
     projection,
     routingAgentId
@@ -644,32 +646,7 @@ async function handleTranscriptUpdateBroadcast(
             : undefined,
       };
       if (!historyReset && projected?.payload) {
-        const owners = params.isOwnerChannelMessage?.(message)
-          ? params
-              .resolveGatewayContext?.()
-              ?.getClientConnIds?.(
-                (client) =>
-                  client.authenticatedUserProfile?.profileId === GATEWAY_OWNER_PROFILE_ID &&
-                  client.connId !== undefined &&
-                  connIds.has(client.connId),
-              )
-          : undefined;
-        if (owners?.size) {
-          params.broadcastToConnIds(
-            "session.message",
-            { ...projected.payload, message: withOwnerChannelDisplay(projected.payload.message) },
-            owners,
-            broadcastOptions,
-          );
-        }
-        if (owners?.size !== connIds.size) {
-          params.broadcastToConnIds(
-            "session.message",
-            projected.payload,
-            owners?.size ? new Set([...connIds].filter((id) => !owners.has(id))) : connIds,
-            broadcastOptions,
-          );
-        }
+        params.broadcastToConnIds("session.message", projected.payload, connIds, broadcastOptions);
         return;
       }
       if (

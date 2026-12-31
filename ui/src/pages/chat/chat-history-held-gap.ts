@@ -576,44 +576,6 @@ export async function fillHeldHistoryGap<Tail extends ChatHistoryResult>(
   isCurrent: () => boolean,
   signal: AbortSignal,
 ): Promise<Tail> {
-  const reset = chatHistoryRequests(state).windowReset;
-  if (reset?.refreshAuthors && reset.isCurrent()) {
-    const boundary = nativeHistoryMessageSourceId(
-      oldestPositionedHistoryMessage(state.chatMessages)?.message ?? state.chatMessages[0],
-    );
-    const refreshed = { ...tail };
-    while (
-      refreshed.olderCursor &&
-      !refreshed.windowReset &&
-      isCurrent() &&
-      historySessionId(refreshed) === state.currentSessionId &&
-      (refreshed.messages?.length ?? 0) < state.chatMessages.length &&
-      !refreshed.messages?.some((row) => boundary && nativeHistoryMessageSourceId(row) === boundary)
-    ) {
-      const older = await requestOlderChatHistoryPage(
-        client,
-        sessionKey,
-        requestAgentId,
-        { cursor: refreshed.olderCursor },
-        isCurrent,
-        signal,
-      );
-      if (older.windowReset || historySessionId(older) !== state.currentSessionId) {
-        break;
-      }
-      const messages = prependUniqueNativeMessages(older.messages ?? [], refreshed.messages ?? []);
-      if (messages.length <= (refreshed.messages?.length ?? 0)) {
-        break;
-      }
-      Object.assign(refreshed, {
-        messages,
-        hasMore: older.hasMore,
-        olderCursor: older.olderCursor,
-        nextOffset: older.nextOffset,
-      });
-    }
-    return refreshed;
-  }
   const cursor = heldHistoryGapCursor({
     result: tail,
     previousMessages: state.chatMessages,

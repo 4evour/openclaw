@@ -11,12 +11,13 @@ import {
   prependUniqueNativeMessages,
 } from "../../lib/chat/history-message-identity.ts";
 import { yieldAfterLayout } from "../../lib/layout-frame.ts";
+import { resolveChatAgentId } from "./chat-agent-id.ts";
 import {
   type AutomationProjection,
   hasAutomationActivity,
   loadAutomationProjection,
 } from "./chat-automation-projection-loader.ts";
-import { invalidateChatHistoryWindow } from "./chat-history-hydration.ts";
+import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import type { ChatHistoryPagination } from "./chat-history-pagination.ts";
 import {
   CHAT_HISTORY_OLDER_PAGE_LIMIT,
@@ -47,6 +48,7 @@ import {
   retireChatSubmissionDisplay,
 } from "./history-merge.ts";
 import { scheduleChatScroll } from "./scroll.ts";
+import { cacheChatSessionSnapshot, readChatSessionSnapshot } from "./session-message-cache.ts";
 import { prunePersistedAssistantStreamSegments } from "./stream-segment-pruning.ts";
 import { loadNoticeContent } from "./system-notice-kinds.ts";
 import { yieldChatTask } from "./yield-chat-task.ts";
@@ -383,8 +385,36 @@ export async function revealCatalogPage(
   return true;
 }
 
+function clearHistoryCursor(state: ChatState, sessionKey: string, agentId?: string): void {
+  delete state.chatHistoryCursor;
+  if (!state.chatMessagesBySession) {
+    return;
+  }
+  const snapshot = readChatSessionSnapshot(state.chatMessagesBySession, state, {
+    sessionKey,
+    agentId,
+  });
+  if (snapshot?.deltaCursor === undefined && snapshot?.historyState === undefined) {
+    return;
+  }
+  const { deltaCursor: _deltaCursor, historyState: _historyState, ...withoutCursor } = snapshot;
+  cacheChatSessionSnapshot(
+    state.chatMessagesBySession,
+    state,
+    { sessionKey, agentId },
+    withoutCursor,
+  );
+}
+
 async function reloadChatHistoryWindow(state: ChatHistoryHost): Promise<void> {
-  invalidateChatHistoryWindow(state);
+  const ownsConnection = captureChatConnectionOwner(state);
+  const sessionKey = state.sessionKey;
+  const agentId = resolveChatAgentId(state);
+  chatHistoryRequests(state).windowReset = {
+    isCurrent: () =>
+      ownsConnection() && state.sessionKey === sessionKey && resolveChatAgentId(state) === agentId,
+  };
+  clearHistoryCursor(state, sessionKey, agentId);
   if (!(await loadChatHistory(state, { supersedeInFlight: true }))) {
     throw new Error(state.chatError ?? t("chat.thread.earlierInterrupted"));
   }

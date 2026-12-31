@@ -1,28 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { GATEWAY_OWNER_PROFILE_ID } from "../../../packages/gateway-protocol/src/schema/users.js";
 import { issueChannelLinkCode, takeChannelLinkCode } from "../../gateway/channel-link-codes.js";
-import { createChannelMentionProjector } from "../../gateway/chat-display-projection.channel-mentions.js";
-import {
-  createLiveChannelAuthors,
-  projectOwnerChannelDisplay,
-  updateOwnerChannelDisplay,
-} from "../../gateway/owner-channel-display.js";
-import {
-  gatewayConnect,
-  gatewayProfile,
-} from "../../gateway/server/client-fixtures.test-support.js";
-import * as machineState from "../../state/config-machine-state-async.js";
 import {
   changeCanonicalUserChannelIdentity,
   listCanonicalUserChannelIdentities,
-  readCanonicalUserChannelIdentityProfileId,
 } from "../../state/user-channel-identity-operations.js";
-import {
-  getCanonicalUserPreferences,
-  setCanonicalUserPreferences,
-} from "../../state/user-preferences.js";
-import { ensureGatewayOwnerProfile, ensureProfileForEmail } from "../../state/user-profiles.js";
+import { ensureProfileForEmail } from "../../state/user-profiles.js";
 import {
   createOpenClawTestState,
   type OpenClawTestState,
@@ -107,86 +91,6 @@ it("refuses codes from another account, unverified senders and the shared Owner"
     reply: { text: expect.stringMatching(/^Linking didn't complete/) },
   });
   expect(await listCanonicalUserChannelIdentities(alice)).toEqual([]);
-});
-
-it("shows only the confirmed account as Shared Owner without linking its permissions", async () => {
-  const profileId = ensureGatewayOwnerProfile("Owner").id;
-  const target = {
-    profileId,
-    channelId: "slack",
-    accountId: "default",
-    displayOnly: true,
-  } as const;
-  const row = (accountId: string) => ({
-    role: "user",
-    __openclaw: {
-      senderIdentity: {
-        type: "observation",
-        pluginId: "slack",
-        accountId,
-        id: sender.senderId,
-        senderKind: "unknown",
-      },
-      senderId: sender.senderId,
-      transport: { channel: "slack", accountId },
-    },
-  });
-  const messages = [row("default"), row("other")];
-  const legacy = { "chat.ownerChannelDisplay": [sender] };
-  expect(await setCanonicalUserPreferences(profileId, legacy)).toMatchObject({ ok: true });
-  expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
-  const text = `link ${issueChannelLinkCode(target).code}`;
-  expect(await tryRedeemChannelLinkCode(unlinked(text))).toMatchObject({
-    reply: { text: expect.stringContaining("Shared Owner") },
-  });
-  expect(await readCanonicalUserChannelIdentityProfileId(sender)).toBeUndefined();
-  const displayed = await projectOwnerChannelDisplay(messages);
-  expect(displayed[0]).toMatchObject({
-    __openclaw: { senderDisplayProfileId: profileId, senderIdentity: { type: "observation" } },
-  });
-  expect(displayed[1]).toBe(messages[1]);
-  const reader = createChannelMentionProjector(
-    {},
-    {
-      connect: gatewayConnect(["operator.sessions.read"]),
-      authenticatedUserProfile: gatewayProfile(profileId),
-    },
-    "agent:main:main",
-  );
-  const nested = {
-    role: "assistant",
-    __openclaw: { replyToMessage: { ok: true, message: messages[0] } },
-  };
-  expect((await reader.project([nested]))[0]).toMatchObject({
-    __openclaw: { replyToMessage: { message: displayed[0] } },
-  });
-  const changed = vi.fn();
-  const live = createLiveChannelAuthors(new AbortController().signal, changed);
-  await live.refresh();
-  await live.refresh();
-  expect(changed).toHaveBeenCalledOnce();
-  using failedRead = vi
-    .spyOn(machineState, "readConfigMachineStateAsync")
-    .mockRejectedValueOnce(new Error("overloaded"));
-  expect(live.matches(messages[0])).toBe(true);
-  expect(live.matches(messages[1])).toBe(false);
-  expect(failedRead).not.toHaveBeenCalled();
-  expect(await projectOwnerChannelDisplay(messages)).toBe(messages);
-  expect(failedRead).toHaveBeenCalledOnce();
-  await changeCanonicalUserChannelIdentity("link", bob, sender);
-  await live.refresh();
-  expect(live.matches(messages[0])).toBe(false);
-  expect(changed).toHaveBeenCalledTimes(2);
-  expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
-  await updateOwnerChannelDisplay(target, null);
-  expect(await readCanonicalUserChannelIdentityProfileId(sender)).toBe(bob);
-  await changeCanonicalUserChannelIdentity("unlink", bob, sender);
-  expect(await projectOwnerChannelDisplay(messages)).toEqual(messages);
-  expect(messages[0]?.["__openclaw"]).not.toHaveProperty("senderDisplayProfileId");
-  expect((await getCanonicalUserPreferences(profileId))?.entries).toMatchObject(legacy);
-  expect(
-    await setCanonicalUserPreferences(profileId, { "chat.ownerChannelDisplay": "custom" }),
-  ).toMatchObject({ ok: true });
 });
 
 it("never re-links a sender that already belongs to another profile", async () => {

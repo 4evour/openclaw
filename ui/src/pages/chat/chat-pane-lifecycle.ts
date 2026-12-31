@@ -3,7 +3,6 @@ import type {
   SessionSuggestionEvent,
   SessionTypingEvent,
 } from "../../../../packages/gateway-protocol/src/index.js";
-import { GATEWAY_OWNER_PROFILE_ID } from "../../../../packages/gateway-protocol/src/schema/user-profile-constants.ts";
 import { isConversationConfigChange } from "../../../../src/config/read-dependencies.js";
 import { chatInputOwnerForContext } from "../../app/chat-input-owner.ts";
 import { availableLinkReaders } from "../../app/link-reader-routing.ts";
@@ -29,8 +28,7 @@ import * as chatAvatars from "./chat-avatar.ts";
 import type { ChatCommandDispatchResult } from "./chat-commands.ts";
 import { exportCurrentChat } from "./chat-export.ts";
 import { CHAT_ROUTE_READY_EVENT } from "./chat-history-events.ts";
-import { invalidateChatHistoryWindow } from "./chat-history-hydration.ts";
-import { chatHistoryRequests, retireInitialChatSnapshot } from "./chat-history-state.ts";
+import { retireInitialChatSnapshot } from "./chat-history-state.ts";
 import { syncSelectedSessionMessageSubscription } from "./chat-history-subscription.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import type { InlineCommandPresentation } from "./chat-inline-command-presentation.ts";
@@ -89,12 +87,7 @@ import {
   readAcknowledgedInitialRun,
 } from "./initial-turn-handoff-admission.ts";
 import { subscribeInitialTurnHandoff } from "./initial-turn-handoff.ts";
-import {
-  applyChatCacheSnapshot,
-  readChatSessionSnapshot,
-  retireCachedChannelDisplay,
-  hasChannelAuthor,
-} from "./session-message-cache.ts";
+import { applyChatCacheSnapshot, readChatSessionSnapshot } from "./session-message-cache.ts";
 import { closeSlot } from "./sidebar-layout.ts";
 
 const adoptedWorkContextAttachments = new WeakSet<object>();
@@ -517,17 +510,6 @@ export abstract class ChatPaneLifecycle extends ChatPaneSessionObservation {
           }
           if (reason === "sharing" || reason === "profile-identity") {
             this.invalidateSessionSharing(event.payload);
-          }
-          if (
-            reason === "channel-authors" &&
-            this.context.gateway.snapshot.selfUser?.id === GATEWAY_OWNER_PROFILE_ID
-          ) {
-            retireCachedChannelDisplay(state.chatMessagesBySession);
-            chatHistoryRequests(state).retireOlderPages?.();
-            if (state.chatMessages.some(hasChannelAuthor)) {
-              invalidateChatHistoryWindow(state, true);
-              void loadChatHistory(state, { fresh: true, supersedeInFlight: true });
-            }
           }
         }
         if (event.event === "sessions.changed" || event.event === "session.message") {

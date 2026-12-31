@@ -39,7 +39,7 @@ function draw(
   loaded = true,
   presentation: "group" | "frame" = "group",
   context: Partial<MessageGroup> & {
-    viewerId?: string;
+    viewer?: import("./chat-message-sender.ts").ChatViewer;
     fetched?: Record<string, unknown>;
     missing?: string[];
     oversized?: string[];
@@ -48,7 +48,7 @@ function draw(
   } = {},
 ) {
   const {
-    viewerId,
+    viewer,
     fetched = {},
     missing = [],
     oversized = [],
@@ -100,8 +100,7 @@ function draw(
     },
   );
   const options = {
-    userId: viewerId,
-    userName: viewerId ? "Alex Morgan" : undefined,
+    ...viewer,
     showReasoning: false,
     showToolCalls: false,
     avatarPlacement: "none" as const,
@@ -174,31 +173,6 @@ it("shows an external reply without opening or looking up a transcript message",
   expect(row?.textContent?.trim()).toBe("Reply to Nextcloud message #41");
   expect(row?.querySelector("a, button, .chat-author-avatar")).toBeNull();
   expect(resolveReplyPreview).not.toHaveBeenCalled();
-});
-
-it("keeps an adjacent explicit reply to a confirmed channel message navigable", () => {
-  const source = untimedMessage("user", "Question", {
-    id: "prompt",
-    senderName: "Alice",
-    senderId: "channel-user",
-    senderDisplayProfileId: "gateway-owner",
-    senderIdentity: {
-      type: "observation",
-      pluginId: "whatsapp",
-      accountId: "default",
-      id: "channel-user",
-      senderKind: "unknown",
-    },
-  });
-  const { row, onOpenReply } = draw(source, [reply("prompt")], true, "group", {
-    viewerId: "gateway-owner",
-    replyShared: true,
-    replyPreviousMessageId: "prompt",
-  });
-  expect(row.querySelector(".chat-reply-attribution__name")?.textContent).toBe("Alex Morgan");
-  expect(row.querySelector(".chat-reply-attribution__excerpt")).toBeNull();
-  row.querySelector<HTMLButtonElement>("button")!.click();
-  expect(onOpenReply).toHaveBeenCalledWith("prompt");
 });
 
 it("renders one recipient per group and navigates from the name by persisted ID", () => {
@@ -451,6 +425,44 @@ it.each([
     expect(container.querySelector(".chat-reply-attribution--pending")).toBeNull();
   },
 );
+
+it("omits a direct reply label only for the Shared Owner’s own channel account", () => {
+  const identity = {
+    type: "observation",
+    pluginId: "whatsapp",
+    accountId: "default",
+    id: "123",
+    senderKind: "unknown",
+  };
+  const source = {
+    ...prompt,
+    __openclaw: { ...prompt["__openclaw"], senderId: "123", senderIdentity: identity },
+  };
+  for (const [userId, accountId, visible] of [
+    ["gateway-owner", "default", false],
+    ["gateway-owner", "other", true],
+    ["person", "default", true],
+  ] as const) {
+    draw(
+      source,
+      [{ role: "assistant", content: "Answer", openclawDelivery: { replyToCurrent: true } }],
+      true,
+      "frame",
+      {
+        replyShared: true,
+        replyPreviousMessageId: "prompt",
+        replyCurrentSource: { key: "prompt-render-key", message: source },
+        viewer: {
+          userId,
+          ownerChannelSenders: [{ channelId: "whatsapp", accountId, senderId: "123" }],
+        },
+      },
+    );
+    expect(Boolean(container.querySelector(".chat-reply-attribution"))).toBe(visible);
+    cleanupSolid();
+    container.remove();
+  }
+});
 
 it("does not resolve a shared reply_to_current to a prompt without sender provenance", () => {
   const unattributed = { role: "user", content: "Question", __openclaw: { id: "current" } };

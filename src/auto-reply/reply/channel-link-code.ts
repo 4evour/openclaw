@@ -1,4 +1,3 @@
-import { GATEWAY_OWNER_PROFILE_ID } from "../../../packages/gateway-protocol/src/schema/users.js";
 import { takeChannelLinkCode } from "../../gateway/channel-link-codes.js";
 import { DEFAULT_ACCOUNT_ID } from "../../routing/account-id.js";
 import { UserChannelIdentityConflictError } from "../../state/user-channel-identities.js";
@@ -47,13 +46,6 @@ export async function tryRedeemChannelLinkCode(
     );
   }
   try {
-    if (target.displayOnly && target.profileId === GATEWAY_OWNER_PROFILE_ID) {
-      const { updateOwnerChannelDisplay } = await import("../../gateway/owner-channel-display.js");
-      await updateOwnerChannelDisplay({ channelId, accountId }, ctx.SenderId);
-      return reply(
-        "Everyone using Shared Owner now sees your messages as their own. Permissions haven’t changed. Remove this in Profile → Channel accounts.",
-      );
-    }
     await changeCanonicalUserChannelIdentity("link", target.profileId, {
       channelId,
       accountId,

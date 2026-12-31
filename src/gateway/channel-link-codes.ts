@@ -9,7 +9,6 @@ export const CHANNEL_LINK_CODE_MESSAGE = /^\s*link\s+([a-z2-9]{4})-?([a-z2-9]{4}
 
 export type ChannelLinkCodeTarget = Readonly<{
   profileId: string;
-  displayOnly?: true;
   channelId: string;
   accountId: string;
 }>;
@@ -67,9 +66,7 @@ export function takeChannelLinkCode(
   const code = `${match[1]}${match[2]}`.toUpperCase();
   const entry = pending.get(code);
   pending.delete(code);
-  if (!entry) {
-    return undefined;
-  }
-  const { expiresAt, ...target } = entry;
-  return expiresAt > now ? target : undefined;
+  return entry && entry.expiresAt > now
+    ? { profileId: entry.profileId, channelId: entry.channelId, accountId: entry.accountId }
+    : undefined;
 }

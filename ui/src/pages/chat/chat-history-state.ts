@@ -100,7 +100,7 @@ export type ChatRefreshSendTarget = {
 type ChatHistoryPaneRequests = {
   recallInvalidated?: true;
   delayedAck?: { runId: string; sessionId: string; connectionEpoch: number; readAfter: number };
-  windowReset?: { isCurrent: () => boolean; refreshAuthors?: boolean };
+  windowReset?: { isCurrent: () => boolean };
   historyVersion: number;
   branchVersion: number;
   branchQuery: ChatBranchesQueryReceipt | undefined;

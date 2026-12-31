@@ -45,11 +45,7 @@ export function ChannelAccounts() {
       <SettingsRow
         setting="profile.channelAccounts"
         title={t("profilePage.channelAccounts.title")}
-        description={
-          view.read().displayOnly
-            ? t("profilePage.channelAccounts.ownerDescription")
-            : t("profilePage.channelAccounts.description")
-        }
+        description={t("profilePage.channelAccounts.description")}
         control={
           <Show when={!view.read().loading && accounts().length === 0}>
             <SettingsStatus kind="muted" label={t("profilePage.channelAccounts.none")} />
@@ -86,17 +82,12 @@ export function ChannelAccounts() {
                       >
                         {(code) => (
                           <span class="profile-channel-code">
-                            {t(
-                              view.read().displayOnly
-                                ? "profilePage.channelAccounts.ownerCode"
-                                : "profilePage.channelAccounts.sendCode",
-                              {
-                                expires: new Date(code().expiresAt).toLocaleTimeString([], {
-                                  hour: "numeric",
-                                  minute: "2-digit",
-                                }),
-                              },
-                            )}
+                            {t("profilePage.channelAccounts.sendCode", {
+                              expires: new Date(code().expiresAt).toLocaleTimeString([], {
+                                hour: "numeric",
+                                minute: "2-digit",
+                              }),
+                            })}
                             <code class="profile-channel-code__value">link {code().code}</code>
                           </span>
                         )}
@@ -112,7 +103,7 @@ export function ChannelAccounts() {
                           fallback={
                             <button
                               class="btn btn--sm"
-                              disabled={!view.read().canChange || Boolean(view.read().busy)}
+                              disabled={!view.read().available || Boolean(view.read().busy)}
                               aria-label={t("profilePage.channelAccounts.connectLabel", {
                                 channel: account().label,
                               })}
@@ -134,7 +125,7 @@ export function ChannelAccounts() {
                     >
                       <button
                         class="btn btn--sm"
-                        disabled={!view.read().canChange || Boolean(view.read().busy)}
+                        disabled={!view.read().available || Boolean(view.read().busy)}
                         aria-label={t("profilePage.channelAccounts.removeLabel", {
                           channel: account().label,
                         })}

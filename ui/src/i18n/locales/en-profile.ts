@@ -46,10 +46,6 @@ const enProfile = {
       title: "Channel accounts",
       description:
         "Link a chat account you use with this Gateway's bot. Messages from a linked account act with your permissions; if your role includes admin access, the account gets channel-owner authority.",
-      ownerDescription:
-        "Everyone signed in as Shared Owner will see messages from these accounts as their own, including past messages. This doesn’t grant access.",
-      ownerCode:
-        "Send this code in a direct message to the bot before {expires}. Don’t share it. Whoever sends it chooses which account appears as Shared Owner.",
       none: "No channel accounts are set up",
       linked: "Linked",
       notConnected: "Not connected",

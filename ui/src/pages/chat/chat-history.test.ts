@@ -14,7 +14,6 @@ import {
   switchChatHistoryBranch,
 } from "./chat-history-actions.ts";
 import { getChatBranchesQueryState, loadChatBranches } from "./chat-history-branches.ts";
-import { invalidateChatHistoryWindow } from "./chat-history-hydration.ts";
 import { captureOlderHistoryWindow, readOlderHistoryWindow } from "./chat-history-request.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
 import { chatHistoryRequests, resetChatHistoryProjection } from "./chat-history-state.ts";
@@ -715,45 +714,6 @@ it.each(["relocated branch activity", "rewrite generation"])(
     }
   },
 );
-
-it.each(["open", "restored"])("refreshes older author display in an %s chat", async (mode) => {
-  const old = message("user", "Earlier", {
-    id: "older",
-    seq: 100,
-    senderIdentity: { type: "observation" },
-    senderDisplayProfileId: "gateway-owner",
-  });
-  const refreshed = message("user", "Earlier", { id: "older", seq: 100 });
-  const overlap = message("assistant", "Answer", { id: "shared", seq: 101 });
-  const state = createState({ messages: [] });
-  const page = { sessionInfo: historySession, totalMessages: 101, hasMore: true };
-  vi.spyOn(state.client!, "request")
-    .mockResolvedValueOnce({
-      ...page,
-      messages: [old, overlap],
-      olderCursor: "earlier",
-      nextOffset: 2,
-      deltaCursor: "before",
-    })
-    .mockResolvedValueOnce({ ...page, messages: [overlap], olderCursor: "new", nextOffset: 1 })
-    .mockResolvedValueOnce({
-      sessionInfo: historySession,
-      messages: [refreshed],
-      olderCursor: "refreshed",
-    });
-  await loadChatHistory(state);
-  expect(state.chatMessages).toHaveLength(2);
-  if (mode === "restored") {
-    state.chatHistoryPagination = { hasMore: true, needsBoundary: true, totalMessages: 101 };
-    state.selfUser = { id: "gateway-owner" };
-    await loadChatHistory(state, { startup: true });
-  } else {
-    invalidateChatHistoryWindow(state, true);
-    await loadChatHistory(state, { fresh: true, supersedeInFlight: true });
-  }
-  expect(state.chatMessages).toEqual([refreshed, overlap]);
-  expect(state.chatHistoryPagination).toMatchObject({ hasMore: true, olderCursor: "refreshed" });
-});
 
 it.each(["unrelated tip", "sequence-only overlap", "window reset"])(
   "does not retain a loaded prefix across %s",

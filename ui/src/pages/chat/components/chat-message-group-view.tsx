@@ -49,14 +49,13 @@ import type { MessageActionDetails } from "./chat-message-markdown.types.ts";
 import { GroupMessageReactions } from "./chat-message-reaction-chips-view.tsx";
 import { messageReactionOptions } from "./chat-message-reaction-model.ts";
 import { ChatSendStatus } from "./chat-message-send-status-view.tsx";
+import { ownChannelProfile } from "./chat-message-sender.ts";
 import { StreamGroupParts } from "./chat-message-stream-view.tsx";
 import type { AssistantMessageDisclosure } from "./chat-message-text-view.tsx";
 import { MessageMeta } from "./chat-message-timestamp-view.tsx";
 import {
   NO_REPLY_LINE,
   resolveGroupReplyLine,
-  confirmedProfileSender,
-  presentReplyLine,
   resolveMessageReplyLine,
 } from "./chat-reply-attribution.ts";
 import { ReplyLineView, ReplyLineConnector } from "./chat-reply-attribution.tsx";
@@ -284,7 +283,7 @@ function GroupAvatar(props: {
   const frame = () => props.frame;
   const options = () => frame().options;
   const avatarSender = createMemo(
-    () => confirmedProfileSender(frame().group.sender, options()) ?? frame().group.sender,
+    () => ownChannelProfile(frame().group.sender, options()) ?? frame().group.sender,
   );
   const agentSenderId = () => {
     const identity = frame().group.sender?.identity;
@@ -402,14 +401,11 @@ function FramedMessage(props: { frame: MessageGroupFrame; item: GroupMessage; in
   const line = createMemo(() =>
     frame().normalizedRole === "assistant"
       ? NO_REPLY_LINE
-      : presentReplyLine(
-          resolveMessageReplyLine(
-            prepared().source.normalizedMessage,
-            frame().options.resolveReplyPreview,
-            frame().options.userId,
-            frame().isPeerGroup || frame().group.replyShared,
-          ),
-          frame().options,
+      : resolveMessageReplyLine(
+          prepared().source.normalizedMessage,
+          frame().options.resolveReplyPreview,
+          frame().options.userId,
+          frame().isPeerGroup || frame().group.replyShared,
         ),
   );
   const peerHoldsRow = () => frame().isPeerGroup && line().state !== "hidden";

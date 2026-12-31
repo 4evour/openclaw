@@ -27,7 +27,7 @@ import {
   listCanonicalUserChannelIdentities,
 } from "../../state/user-channel-identity-operations.js";
 import { prepareUserProfileCatalog } from "../../state/user-profile-list.js";
-import { ensureGatewayOwnerProfile, ensureProfileForEmail } from "../../state/user-profiles.js";
+import { ensureProfileForEmail } from "../../state/user-profiles.js";
 import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
 import {
   createChannelTestPluginBase,
@@ -43,6 +43,7 @@ import { createRequest, createResponse } from "../server-http.test-harness.js";
 import { handleGatewayRequest } from "../server-methods.js";
 import { gatewayConnect, gatewayProfile } from "../server/client-fixtures.test-support.js";
 import type { GatewayClient, GatewayRequestContext } from "./types.js";
+import { resolveOwnerChannelSenders } from "./users-channel-identity.js";
 
 let state: OpenClawTestState;
 let catalog: Awaited<ReturnType<typeof prepareUserProfileCatalog>>;
@@ -188,6 +189,22 @@ async function linkDiscordAccount(signal: AbortSignal) {
   await withinTest(completed.promise, signal);
   expect((await terminal(flow)).status).toBe("linked");
 }
+
+it("shows only explicitly scoped owner senders without a personal link", async () => {
+  const identity = { channelId: "discord", accountId: "default", senderId: "123" };
+  config.commands = {
+    ownerAllowFrom: [
+      "*",
+      "456",
+      "discord:*",
+      "account:discord:other:789",
+      "account:discord:default:123",
+    ],
+  };
+  await expect(resolveOwnerChannelSenders(config)).resolves.toEqual([identity]);
+  await changeCanonicalUserChannelIdentity("link", owner(alice), identity);
+  await expect(resolveOwnerChannelSenders(config)).resolves.toEqual([]);
+});
 
 it("admits Discord messages by current role after browser linking without granting commands or permanent pairing", async ({
   signal,
@@ -634,32 +651,6 @@ it("issues replaceable, rate-limited link codes only for the member's configured
   const target = { channelId: "discord", accountId: "default" };
   const code = async (client = alice, accountId = "default") =>
     await rpc(client, { action: "code", channelId: "discord", accountId });
-  const shared = ensureGatewayOwnerProfile("Owner");
-  const viewer = {
-    ...alice,
-    connId: shared.id,
-    authenticatedUserId: undefined,
-    authenticatedUserProfile: gatewayProfile(shared.id),
-  };
-  clients.add(viewer);
-  viewer.connect = gatewayConnect(["operator.sessions.read"]);
-  expect((await rpc(viewer, { action: "status" }))[0]).toBe(true);
-  expect((await code(viewer))[2]).toMatchObject({
-    message: expect.stringContaining("operator.write"),
-  });
-  viewer.connect = gatewayConnect(["operator.write"]);
-  const [displayIssued, display] = await code(viewer);
-  viewer.connect = gatewayConnect(["operator.sessions.read"]);
-  expect((await rpc(viewer, { action: "disconnect", ...target }))[2]).toMatchObject({
-    message: expect.stringContaining("operator.write"),
-  });
-  expect(displayIssued).toBe(true);
-  expect(takeChannelLinkCode(`link ${display.code}`)).toEqual({
-    ...target,
-    profileId: shared.id,
-    displayOnly: true,
-  });
-  expect((await rpc(viewer, { action: "start", ...target, browserNonce: nonce }))[0]).toBe(false);
   const [ok, first] = await code();
   expect(ok).toBe(true);
   expect(first).toEqual({

@@ -11,7 +11,6 @@ const OPAQUE_ID_LABEL_SUFFIX_RE =
 
 export type SenderIdentity = {
   identity?: SessionParticipantIdentity;
-  displayProfileId?: string;
   /** Verified direct turn: null for the root, a string for a topic, absent without evidence. */
   nativeDirectThreadId?: string | null;
   id?: string;
@@ -74,13 +73,6 @@ export function resolveMessageSender(
   if (
     sender &&
     identity?.type === "observation" &&
-    typeof metadata?.senderDisplayProfileId === "string"
-  ) {
-    sender.displayProfileId = metadata.senderDisplayProfileId;
-  }
-  if (
-    sender &&
-    identity?.type === "observation" &&
     sender.id === identity.id &&
     identity.senderKind === "human" &&
     identity.pluginId &&
@@ -131,8 +123,7 @@ export function senderIdentityKey(sender: SenderIdentity | null | undefined): st
     return null;
   }
   if (sender.identity) {
-    const key = sessionParticipantIdentityKey(sender.identity);
-    return sender.displayProfileId ? JSON.stringify([key, sender.displayProfileId]) : key;
+    return sessionParticipantIdentityKey(sender.identity);
   }
   return [
     sender.id ?? "",

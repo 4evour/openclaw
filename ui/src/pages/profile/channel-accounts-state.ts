@@ -5,7 +5,7 @@ import {
 } from "../../../../packages/gateway-protocol/src/schema/users.ts";
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import type { ApplicationGatewaySnapshot } from "../../app/context.ts";
-import { hasOperatorSelfReadAccess, hasOperatorWriteAccess } from "../../app/operator-access.ts";
+import { hasOperatorSelfReadAccess } from "../../app/operator-access.ts";
 import { t } from "../../i18n/index.ts";
 import { formatUiError } from "../../lib/format-error.ts";
 
@@ -21,7 +21,6 @@ export class ChannelAccountsState {
   loading = false;
   busy: string | null = null;
   available = false;
-  canChange = false;
   pending: ChannelLinkCode | null = null;
   private client: GatewayBrowserClient | null = null;
   private profileId: string | null = null;
@@ -36,13 +35,9 @@ export class ChannelAccountsState {
     const available =
       snapshot.phase === "connected" &&
       Boolean(profileId) &&
+      profileId !== GATEWAY_OWNER_PROFILE_ID &&
       hasOperatorSelfReadAccess(snapshot.hello?.auth ?? null);
-    const canChange =
-      available &&
-      (profileId !== GATEWAY_OWNER_PROFILE_ID ||
-        hasOperatorWriteAccess(snapshot.hello?.auth ?? null));
     if (
-      this.canChange === canChange &&
       this.client === snapshot.client &&
       this.profileId === profileId &&
       this.connectionId === connectionId &&
@@ -55,7 +50,6 @@ export class ChannelAccountsState {
     this.profileId = profileId;
     this.connectionId = connectionId;
     this.available = available;
-    this.canChange = canChange;
     this.accounts = [];
     this.error = null;
     this.busy = null;
@@ -64,9 +58,6 @@ export class ChannelAccountsState {
       void this.load();
     }
     this.publish();
-  }
-  get displayOnly() {
-    return this.profileId === GATEWAY_OWNER_PROFILE_ID;
   }
   private clearPending() {
     clearTimeout(this.timer);
@@ -117,7 +108,7 @@ export class ChannelAccountsState {
     }
   }
   async mutate(action: "code" | "disconnect", account: ChannelAccount) {
-    if (!this.canChange || this.busy) {
+    if (this.busy) {
       return;
     }
     const generation = this.generation;
