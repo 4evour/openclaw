@@ -13,6 +13,7 @@ import {
   registerControlUiSendTiming,
 } from "../../app/interaction-timing.ts";
 import { normalizeChatFollowUpModeOverride } from "../../app/settings.ts";
+import { retryControlUiImport } from "../../app/stale-chunk-reload.ts";
 import { t } from "../../i18n/index.ts";
 import { registerChatComposerEnglish } from "../../i18n/locales/en-chat-composer.ts";
 import { registerChatGoalsEnglish } from "../../i18n/locales/en-chat-goals.ts";
@@ -97,14 +98,14 @@ import {
   type ChatSubmitGuard,
 } from "./chat-submit-guard.ts";
 import { attachmentBatchRejection } from "./components/chat-attachment-admission.ts";
-import { recordNonTranscriptInputHistory } from "./input-history.ts";
+import { activeChatInputRecall, recordNonTranscriptInputHistory } from "./input-history.ts";
 import {
   captureOutboxPayloadOwner,
   outboxPayloadError,
   prepareOutboxPayload,
   retireOutboxPayload,
 } from "./outbox-payloads.ts";
-import { foldPastedTextAttachments } from "./pasted-text-card.ts";
+import { foldPastedTextAttachments, isPastedTextAttachment } from "./pasted-text-card.ts";
 import { activeQueuedMessageEdit, retireEditedQueuedMessageSource } from "./queued-message-edit.ts";
 import {
   chatFailureRunId,
@@ -223,7 +224,32 @@ async function submitChat(
       rawParsedCommand.command.key === "models" ||
       (rawParsedCommand.command.key === "model" && rawParsedCommand.args === "") ||
       (rawParsedCommand.command.key === "reset" && isChatResetCommand(rawMessage)));
-  const draft = foldPastedTextAttachments(rawMessage, keepsDraftInput ? [] : attachmentsToSend);
+  const pressedSessionKey = host.sessionKey;
+  const recall = fromComposer ? activeChatInputRecall(host) : undefined;
+  const draftCommand =
+    !keepsDraftInput && !widgetPrompt && !forwardsInlineHelp ? rawParsedCommand : null;
+  const draftPolicy =
+    draftCommand && (previousReplyTarget || attachmentsToSend.some(isPastedTextAttachment))
+      ? await retryControlUiImport(() => import("./chat-command-draft-policy.runtime.ts")).then(
+          (policy) =>
+            policy.resolveCommandDraftPolicy(
+              host,
+              draftCommand.command,
+              draftCommand.args,
+              attachmentsToSend,
+              previousReplyTarget,
+              recall,
+            ),
+          () => undefined,
+        )
+      : undefined;
+  if (host.sessionKey !== pressedSessionKey) {
+    return undefined;
+  }
+  const draft = foldPastedTextAttachments(
+    rawMessage,
+    keepsDraftInput ? [] : (draftPolicy?.foldedAttachments ?? attachmentsToSend),
+  );
   const submitted = trimHumanMentions(draft.text, draftMentions);
   let userMessage = intent ? draft.text : submitted.text;
   const submittedAtMs = performance.now();
@@ -259,7 +285,11 @@ async function submitChat(
           attachmentsToSend,
           previousMentions,
           previousReplyTarget,
-          keepsDraftInput ? "draft" : retainAttachments,
+          keepsDraftInput
+            ? "draft"
+            : draftPolicy
+              ? { pastedText: "keep", otherAttachments: retainAttachments }
+              : retainAttachments,
           sentReplyTarget,
         )
       : {};
@@ -620,7 +650,10 @@ async function submitChat(
   }
 
   const { replyTargetOverride = previousReplyTarget } = opts;
-  const replyTarget = inlineEdit || recoveryRunId || keepsDraftInput ? null : replyTargetOverride;
+  const replyTarget =
+    inlineEdit || recoveryRunId || keepsDraftInput || draftPolicy?.replyBelongsToDraft
+      ? null
+      : replyTargetOverride;
   const replyToId = inlineEdit
     ? inlineEdit.replyToId
     : replyTarget?.sourceMessageId?.trim() || undefined;

@@ -63,12 +63,13 @@ import { listCommandModelAliases } from "./get-reply-model-aliases.js";
 import type { InternalGetReplyOptions } from "./get-reply.types.js";
 import { defaultGroupActivation, resolveGroupRequireMention } from "./groups.js";
 import { HISTORY_CONTEXT_MARKER, RECENT_HISTORY_CONTEXT_MARKER } from "./history.js";
+import { extractInlineSimpleCommand } from "./inline-simple-command.js";
 import { stripMentions } from "./mentions.js";
 import { prepareInlineModelDirectiveMatcher } from "./model-selection-directive.js";
 import { createModelSelectionState } from "./model-selection.js";
 import type { PreparedReplyConversation } from "./prompt-session-context.js";
 import { formatElevatedUnavailableMessage, resolveElevatedPermissions } from "./reply-elevated.js";
-import { extractInlineSimpleCommand, stripInlineStatus } from "./reply-inline.js";
+import { stripInlineStatus } from "./reply-inline.js";
 import { createReplyModelLevelResolver } from "./reply-model-levels.js";
 import {
   recordReplyPreRunRejection,

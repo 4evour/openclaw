@@ -36,9 +36,10 @@ import {
   resolveReplyDirectiveCommand,
 } from "./directive-handling.parse.js";
 import type { InternalGetReplyOptions } from "./get-reply.types.js";
+import { extractInlineSimpleCommand } from "./inline-simple-command.js";
 import { resolveQueueSettingsCore } from "./queue/settings.js";
 import type { FollowupRun } from "./queue/types.js";
-import { extractInlineSimpleCommand, stripInlineStatus } from "./reply-inline.js";
+import { stripInlineStatus } from "./reply-inline.js";
 import { selectReplySession, selectStoredSession } from "./reply-session-selection.js";
 import {
   readReplyInputLane,

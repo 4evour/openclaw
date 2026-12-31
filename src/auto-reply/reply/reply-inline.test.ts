@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { extractInlineSimpleCommand, stripInlineStatus } from "./reply-inline.js";
+import { extractInlineSimpleCommand } from "./inline-simple-command.js";
+import { stripInlineStatus } from "./reply-inline.js";
 
 const payloadLines = ["    if ready:", "\tprint('a  b')  ", "  return 'café 🦊'\t"];
 const statusLineCases = ["\n", "\r\n"].flatMap((lineEnding) =>

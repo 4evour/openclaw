@@ -166,7 +166,7 @@ export async function hasExecutableCommand(
     }
     const [directives, inline, aliases] = await Promise.all([
       import("./reply/directive-handling.parse.js"),
-      import("./reply/reply-inline.js"),
+      import("./reply/inline-simple-command.js"),
       import("./reply/get-reply-model-aliases.js"),
     ]);
     const directiveText = options.groupContext
