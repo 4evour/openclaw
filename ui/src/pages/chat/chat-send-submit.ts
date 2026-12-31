@@ -683,12 +683,13 @@ async function submitChat(
       !inlineEdit &&
       (reconnectSafeQueuedSendState(host) === "waiting-reconnect" ||
         host.chatQueue.some((item) => item.sendState === "waiting-reconnect"));
-    const held = inlineEdit && isCapturedInterrupt(inlineEdit.source);
     const activeRunQueueMode =
-      allowFollowUpDuringRun && !keepsOfflineOrder && !held ? followUpMode : undefined;
+      allowFollowUpDuringRun && !keepsOfflineOrder ? followUpMode : undefined;
+    const held = inlineEdit && isCapturedInterrupt(inlineEdit.source);
     const turn = activeRunQueueMode === "interrupt" ? localTurn(host) : undefined;
     const interrupted =
       !connectionBound && !recoveryRunId && turn?.deferred ? turn.runId : undefined;
+    const capture = !intent && !recoveryRunId && (held || interrupted || !activeRunQueueMode);
     const queuedText = trimHumanMentions(quotedMessage, effectiveMentions);
     if (!queuedText.text && !attachments) {
       return false;
@@ -698,7 +699,7 @@ async function submitChat(
     const offlineTarget =
       inlineEdit?.source.offlineTarget === "captured"
         ? inlineEdit.source
-        : !host.connected && !connectionBound
+        : interrupted || (!host.connected && !connectionBound)
           ? { sessionId: submittedSessionId, expectedLeafEntryId }
           : undefined;
     let queued: ChatQueueItem = {
@@ -716,15 +717,12 @@ async function submitChat(
       sendAttempts: 0,
       sendRunId,
       ...(refreshTarget?.history.sessionId ? { sessionId: refreshTarget.history.sessionId } : {}),
-      ...(interrupted && submittedSessionId
-        ? { sessionId: submittedSessionId, expectedLeafEntryId, offlineTarget: "captured" as const }
-        : {}),
       ...(supersededFailureRunId ? { supersededFailureRunId } : {}),
       ...(activeRunQueueMode ? { queueMode: activeRunQueueMode } : {}),
       ...(intent
         ? { intent, ...(host.currentSessionId ? { sessionId: host.currentSessionId } : {}) }
         : {}),
-      ...(offlineTarget?.sessionId && !intent && !activeRunQueueMode && !recoveryRunId
+      ...(offlineTarget?.sessionId && capture
         ? {
             sessionId: offlineTarget.sessionId,
             offlineTarget: "captured",

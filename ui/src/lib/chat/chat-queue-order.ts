@@ -10,9 +10,8 @@ export function compareChatQueueOrder(left: ChatQueuePosition, right: ChatQueueP
   return chatQueueOrderKey(left) - chatQueueOrderKey(right);
 }
 
-export function isCapturedInterrupt(item: ChatQueueItem): boolean {
-  return item.offlineTarget === "captured" && item.queueMode === "interrupt";
-}
+export const isCapturedInterrupt = (item: ChatQueueItem) =>
+  item.offlineTarget === "captured" && item.queueMode === "interrupt";
 
 export function isMovableChatQueueItem(item: ChatQueueItem): boolean {
   return !isCapturedInterrupt(item) && isEditableChatQueueItem(item);

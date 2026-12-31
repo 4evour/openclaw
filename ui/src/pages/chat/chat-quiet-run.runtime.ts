@@ -32,6 +32,7 @@ export async function checkQuietRunHistory(
     return;
   }
   const turn = localTurn(state);
+  const refresh = { deferBranches: true, quiet: turn && { before: load } };
   const { chatRunId: runId, chatRunStartup: startup } = state;
   const requests = chatHistoryRequests(state);
   const { historyVersion, delayedAck } = requests;
@@ -53,13 +54,12 @@ export async function checkQuietRunHistory(
   if (delayedAck && !early) {
     delete requests.delayedAck;
   }
-  if (turn && !turn.reads && !early) {
+  if (turn && turn.read === undefined && !early) {
     if (!turn.acked || now - turn.lastActivity < 90_000 || previous?.readAfter === Infinity) {
       return;
     }
-    turn.lastActivity = Infinity;
-    turn.reads++;
-    void loadChatHistory(state, { deferBranches: true, reconcileBeforeSend: true, quiet: true });
+    turn.read = turn.activity;
+    void loadChatHistory(state, { ...refresh, reconcileBeforeSend: true });
     previous = undefined;
   }
   if (
@@ -111,19 +111,14 @@ export async function checkQuietRunHistory(
   }
   if (turn) {
     const row = result?.session;
-    if (
-      !currentSessionId ||
-      row?.sessionId !== currentSessionId ||
-      !areUiSessionKeysEquivalent(row.key, sessionKey) ||
-      row.lastRunId !== runId ||
-      row.hasActiveRun !== false ||
-      row.activeRunIds?.length ||
-      !["done", "failed", "interrupted", "killed", "timeout"].includes(row.status ?? "")
-    ) {
+    const same = currentSessionId && row?.sessionId === currentSessionId && row.lastRunId === runId;
+    const idle = row?.hasActiveRun === false && !row.activeRunIds?.length;
+    const terminal = ["done", "failed", "interrupted", "killed", "timeout"];
+    const ended = terminal.includes(row?.status ?? "");
+    if (!same || !idle || !ended || !areUiSessionKeysEquivalent(row.key, sessionKey)) {
       return;
     }
-    turn.reads = 1;
-    turn.lastActivity = Infinity;
+    turn.read = turn.activity;
   }
-  void loadChatHistory(state, { deferBranches: true, quiet: Boolean(turn) });
+  void loadChatHistory(state, refresh);
 }

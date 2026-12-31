@@ -49,6 +49,7 @@ import {
   ownsChatInputHistory,
   ownsHistoryRequest,
   acceptsHistoryResult,
+  type QuietSnapshot,
   resetChatHistoryProjection,
   retireInitialChatSnapshot,
   setChatHistoryLoad,
@@ -294,7 +295,7 @@ export async function hydrateChatHistory(
   recover: (history: RecoveredChatHistory) => void,
   recovered?: RecoveredChatHistory,
   completedRunId?: string,
-  beforeQuietRead?: ReturnType<typeof chatHistoryRequests>["historyLoad"],
+  quiet?: QuietSnapshot,
 ): Promise<ObservedChatHistoryResult | undefined> {
   const requests = chatHistoryRequests(state);
   const startup = method === "chat.startup";
@@ -442,7 +443,7 @@ export async function hydrateChatHistory(
       requestAgentId,
       state,
       {
-        isCurrent: beforeQuietRead ? () => false : isCurrent,
+        isCurrent: quiet ? () => false : isCurrent,
         signal: read.signal,
         onDispatch: inputSnapshot.issue,
         canReusePendingInputs: () =>
@@ -518,7 +519,7 @@ export async function hydrateChatHistory(
     if (startup && !inputRunIds.length && requests.initialHistory?.isCurrent()) {
       inputRunIds = readChatInputRunIds(state);
     }
-    let cursor = beforeQuietRead ? undefined : readChatHistoryCursor(state);
+    let cursor = quiet ? undefined : readChatHistoryCursor(state);
     const localReset = requests.windowReset?.isCurrent() ? requests.windowReset : undefined;
     resetOwner = state.chatHistoryCursor ?? localReset;
     const receipt = resetOwner ?? retry;
@@ -576,7 +577,7 @@ export async function hydrateChatHistory(
         }
       }
     }
-    if (!beforeQuietRead && isHistoryCursor(response) && response.kind === "reset") {
+    if (!quiet && isHistoryCursor(response) && response.kind === "reset") {
       delete requests.sendTarget;
       beforeReset ??= beforeCursorRead ?? atRead;
       rememberRead();
@@ -593,17 +594,16 @@ export async function hydrateChatHistory(
     }
     const info = response.sessionInfo;
     const active = info && isSessionRunStateActive(info);
-    if (
-      beforeQuietRead &&
-      (requests.localTurn?.lastActivity !== Infinity ||
-        ((active || info?.hasActiveRun) && !info?.activeRunIds?.length))
-    ) {
-      const load = requests.historyLoad;
-      if (load.phase === "in-flight" && !isHistoryCursor(response)) {
-        load.unapplied = response;
+    if (quiet) {
+      const current = admission === requests.subscriptionReady;
+      const page = current && !isHistoryCursor(response) ? response : undefined;
+      const unidentified = (active || info?.hasActiveRun) && !info?.activeRunIds?.length;
+      const local = requests.localTurn;
+      if (!page || !local || local.read !== local.activity || unidentified) {
+        quiet.result = page;
+        setChatHistoryLoad(state, quiet.before);
+        return undefined;
       }
-      setChatHistoryLoad(state, beforeQuietRead);
-      return undefined;
     }
     const runResponse = response;
     const run = runResponse.inFlightRun;
@@ -653,7 +653,7 @@ export async function hydrateChatHistory(
     }
     if (
       beforeReset &&
-      !beforeQuietRead &&
+      !quiet &&
       !isHistoryCursor(response) &&
       !requests.windowReset?.isCurrent() &&
       heldSession &&

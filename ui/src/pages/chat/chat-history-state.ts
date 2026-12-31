@@ -60,7 +60,7 @@ type ChatHistoryLoadState =
       key: string;
       sessions: ChatHistorySessions;
       idleAppendSequence?: number;
-      unapplied?: ObservedChatHistoryResult;
+      quiet?: QuietSnapshot;
       request: Promise<ObservedChatHistoryResult | undefined>;
       promise: Promise<ObservedChatHistoryResult | undefined>;
       refresh?: {
@@ -90,6 +90,8 @@ type ChatHistoryLoadState =
       outcome: ReturnType<typeof classifyControlUiErrorOutcome>;
     } & ChatHistoryLoadRequest);
 
+export type QuietSnapshot = { before: ChatHistoryLoadState; result?: ObservedChatHistoryResult };
+
 type CommittedChatHistory = Extract<ChatHistoryLoadState, { phase: "committed" }>;
 
 export type ChatRefreshSendTarget = {
@@ -99,7 +101,13 @@ export type ChatRefreshSendTarget = {
 };
 
 type ChatHistoryPaneRequests = {
-  localTurn?: ReturnType<typeof startLocalTurn>;
+  localTurn?: Pick<ChatHistoryRunObservation, "runId" | "isCurrent"> & {
+    lastActivity: number;
+    activity: number;
+    acked?: true;
+    deferred?: true;
+    read?: number;
+  };
   interruptRetries: Map<string, string>;
   recallInvalidated?: true;
   delayedAck?: { runId: string; sessionId: string; connectionEpoch: number; readAfter: number };
@@ -167,17 +175,13 @@ export function chatHistoryRequests(owner: object): ChatHistoryPaneRequests {
   return requests;
 }
 
-export function startLocalTurn(runId: string, lastActivity: number, current: () => boolean) {
-  return { runId, lastActivity, current, acked: false, deferred: false, reads: 0, activity: 0 };
-}
-
-export function localTurn(state: ChatState, action?: "defer") {
+export function localTurn(state: ChatState, defer?: true) {
   const requests = chatHistoryRequests(state);
   const turn = requests.localTurn;
-  const id = state.chatRunId ?? (turn?.acked ? null : turn?.runId);
-  if (turn && (!turn.current() || id !== turn.runId)) {
+  const id = state.chatRunId;
+  if (turn && (!turn.isCurrent() || ((turn.acked || id != null) && id !== turn.runId))) {
     delete requests.localTurn;
-  } else if (turn && action) {
+  } else if (turn && defer) {
     turn.deferred = true;
   }
   return requests.localTurn;

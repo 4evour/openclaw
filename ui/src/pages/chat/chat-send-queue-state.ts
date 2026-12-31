@@ -200,24 +200,22 @@ export function waitForQueuedChatHistory(
       return null;
     }
     if (interrupted && options) {
-      const raw = history.phase === "in-flight" ? history.unapplied : undefined;
-      const result = typeof loaded === "object" ? loaded : raw;
-      const info = result?.sessionInfo;
-      const { chatRunId, chatDisplayedLeafEntryId: leaf } = host;
-      const ids = info?.activeRunIds;
-      const sameRun = chatRunId === interrupted && ids?.length === 1 && ids[0] === interrupted;
-      const active =
-        sameRun && info?.hasActiveRun !== false && (!raw || info?.activeLeafEntryId === leaf);
-      const idle = !chatRunId && info?.hasActiveRun === false && !ids?.length;
-      const anchor = result?.messages?.findLast((message) => {
-        const id = readSessionMessageIdentity(message);
-        const matches = active ? id?.id === leaf : idle && id?.role === "assistant";
-        return matches && id?.runId === interrupted && !id.isImported && id.id;
-      });
-      const expectedLeafEntryId = readSessionMessageIdentity(anchor)?.id;
-      const session = info?.sessionId;
+      const raw = history.phase === "in-flight" ? history.quiet?.result : undefined;
+      const { sessionInfo: info, messages = [] } =
+        (typeof loaded === "object" ? loaded : raw) ?? {};
+      const { chatRunId: run, chatDisplayedLeafEntryId: leaf } = host;
+      const { sessionId: session, activeRunIds: ids, hasActiveRun } = info ?? {};
       const original = session && session === item.sessionId && host.currentSessionId === session;
-      if (!original || !expectedLeafEntryId || !isCapturedInterrupt(current)) {
+      const idle = !run && hasActiveRun === false && !ids?.length;
+      const same = run === interrupted && ids?.length === 1 && ids[0] === run;
+      const active = same && hasActiveRun !== false && (!raw || info?.activeLeafEntryId === leaf);
+      let anchor: string | null | undefined;
+      for (let i = original && (idle || active) ? messages.length : 0; i && !anchor;) {
+        const id = readSessionMessageIdentity(messages[--i]);
+        const matches = active ? id?.id === leaf : id?.role === "assistant";
+        anchor = matches && id?.runId === interrupted && !id.isImported ? id.id : null;
+      }
+      if (!anchor || !isCapturedInterrupt(current)) {
         const write = deliveryStateWriter(host, options.storageMode ?? "durable", item.id);
         const retry = !session || (original && !idle && !ids?.length);
         if (retry) {
@@ -229,10 +227,11 @@ export function waitForQueuedChatHistory(
       options.canDispatch = () =>
         connectionIsCurrent() &&
         ownsTarget() &&
+        host.sessions === sessions &&
         host.currentSessionId === session &&
-        host.chatRunId === chatRunId &&
+        host.chatRunId === run &&
         host.chatDisplayedLeafEntryId === leaf;
-      return { item: current, expectedLeafEntryId };
+      return { item: current, expectedLeafEntryId: anchor };
     }
     if (!loaded) {
       if (branchChange) {

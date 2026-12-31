@@ -16,6 +16,7 @@ import {
   chatHistoryRequests,
   getChatHistoryLoadState,
   matchesChatHistoryTarget,
+  type QuietSnapshot,
   setChatHistoryLoad,
 } from "./chat-history-state.ts";
 import { projectedPrompts } from "./chat-history-stream.ts";
@@ -29,7 +30,7 @@ import { readChatHistoryCursor, readChatHistoryState } from "./session-message-c
 type LoadChatHistoryOptions = {
   completedRun?: () => string | undefined;
   deferredRunId?: string;
-  quiet?: boolean;
+  quiet?: QuietSnapshot;
   deferBranches?: boolean;
   supersedeInFlight?: boolean | "append";
   fresh?: boolean;
@@ -107,7 +108,8 @@ export async function loadChatHistory(
   }
   const method = startup ? "chat.startup" : "chat.history";
   const connection = { ...target, client };
-  const deltaCursor = readChatHistoryCursor(state);
+  const quiet = previous.phase === "in-flight" ? previous.quiet : opts.quiet;
+  const deltaCursor = quiet ? undefined : readChatHistoryCursor(state);
   const inputRunIds = opts.recovered?.inputRunIds ?? readChatInputRunIds(state);
   const historyKey = (
     cursor: string | undefined,
@@ -119,6 +121,7 @@ export async function loadChatHistory(
       method,
       sessionKey,
       requestAgentId,
+      quiet && [state.currentSessionId, requests.subscriptionGeneration],
       runIds,
       cursor,
       history?.stateRevision,
@@ -225,7 +228,7 @@ export async function loadChatHistory(
     (recovered) => void loadChatHistory(state, { deferBranches: true, recovered }),
     opts.recovered,
     opts.completedRun?.(),
-    opts.quiet ? previous : undefined,
+    quiet,
   ).then((result) => {
     const current = requests.historyLoad;
     if (current.phase === "in-flight" && current.request === promise) {
@@ -254,6 +257,7 @@ export async function loadChatHistory(
     phase: "in-flight",
     ...connection,
     startup,
+    quiet,
     key: requestKey,
     request: promise,
     promise,

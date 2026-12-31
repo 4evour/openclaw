@@ -25,7 +25,6 @@ import {
   pendingChatBranchChange,
   resolveChatRefreshSendLeaf,
   setChatError,
-  startLocalTurn,
 } from "./chat-history-state.ts";
 import { loadChatHistory, refreshChatHistoryAfterRetry } from "./chat-history.ts";
 import { captureChatNativeRuntimeRecovery } from "./chat-model-recovery.runtime.ts";
@@ -261,6 +260,10 @@ export async function sendPreparedChatQueueItem(
           routingSessionKey,
           presentationSessionKey,
         });
+      const settledInterrupt = options?.interrupted && !host.chatRunId;
+      if (settledInterrupt && message.startsWith("/")) {
+        return setState("held", t("chat.queue.notSent")) ? "failed" : storageFailed();
+      }
       if (options?.target) {
         const access = readChatCommandTargetAccess(host, options.target);
         if (!access.allowed) {
@@ -369,8 +372,8 @@ export async function sendPreparedChatQueueItem(
       }
 
       const sendTiming = getControlUiSendTiming(runId);
-      const historyRequests = chatHistoryRequests(host);
-      let turn: typeof historyRequests.localTurn;
+      const requests = chatHistoryRequests(host);
+      let turn: typeof requests.localTurn;
       try {
         if (options?.canDispatch && !options.canDispatch()) {
           if (!setState("failed", INTERRUPTED_SETTINGS_WAIT_ERROR)) {
@@ -398,12 +401,13 @@ export async function sendPreparedChatQueueItem(
         const resuming = currentSessionId && host.reconnectResumeSessionId === currentSessionId;
         const ordinary = !prepared.queueMode && !prepared.intent && !sendingItem.offlineTarget;
         if (ordinary && !ownsRetry && !resuming && !host.chatRunId && isVisible()) {
-          const current = () =>
+          const isCurrent = () =>
             requestConnectionIsCurrent() &&
             isVisible() &&
             host.sessions === sessions &&
             host.currentSessionId === currentSessionId;
-          turn = historyRequests.localTurn = startLocalTurn(runId, requestStartedAtMs, current);
+          turn = { runId, lastActivity: requestStartedAtMs, isCurrent, activity: 0 };
+          requests.localTurn = turn;
         }
         const ack = await request(host, {
           message,
@@ -428,9 +432,7 @@ export async function sendPreparedChatQueueItem(
           ...(sendingItem.offlineTarget ? { expectedSessionId: sendingItem.sessionId } : {}),
           ...(sendingItem.sessionId ? { sessionId: sendingItem.sessionId } : {}),
           ...(prepared.intent ? { intent: prepared.intent, sessionId: prepared.sessionId } : {}),
-          ...(options?.interrupted && !host.chatRunId
-            ? { requireIdle: true }
-            : { queueMode: prepared.queueMode }),
+          ...(settledInterrupt ? { requireIdle: true } : { queueMode: prepared.queueMode }),
           ...(prepared.widgetPrompt ? { widgetPrompt: true } : {}),
           ...(prepared.queueMode !== "steer" && deliveryLeafEntryId !== undefined
             ? { expectedLeafEntryId: deliveryLeafEntryId }
@@ -513,8 +515,8 @@ export async function sendPreparedChatQueueItem(
           return "failed";
         }
         const completed = ack.status === "ok";
-        if (turn && completed && historyRequests.localTurn === turn) {
-          delete historyRequests.localTurn;
+        if (turn && completed && requests.localTurn === turn) {
+          delete requests.localTurn;
         } else if (turn) {
           turn.runId = ack.runId;
           turn.acked = true;
@@ -750,10 +752,9 @@ export async function sendPreparedChatQueueItem(
         return failureResult;
       } finally {
         finishSending();
-        const active = turn?.acked && host.chatRunId === turn.runId;
-        if (turn && !active && historyRequests.localTurn === turn) {
-          delete historyRequests.localTurn;
-          if (turn.deferred && turn.current()) {
+        if (turn && requests.localTurn === turn && (!turn.acked || host.chatRunId !== turn.runId)) {
+          delete requests.localTurn;
+          if (turn.deferred && turn.isCurrent()) {
             void loadChatHistory(host, { reconcileBeforeSend: true, deferBranches: true });
           }
         }

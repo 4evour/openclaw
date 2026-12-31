@@ -75,7 +75,7 @@ function refreshChatEventHistory(
   reconcileBeforeSend = true,
   immediate?: "sharing" | "compact",
 ): void {
-  if (!immediate && localTurn(state, "defer")) {
+  if (!immediate && localTurn(state, true)) {
     return;
   }
   void loadChatHistory(state, {
@@ -132,7 +132,7 @@ function finishSessionMessageRunReconcile(
   if (cleared) {
     clearPendingQueueItemsForRun(state, runId ?? undefined);
   }
-  if (localTurn(state, "defer")) {
+  if (localTurn(state, true)) {
     return true;
   }
   void loadChatHistory(state, {

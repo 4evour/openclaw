@@ -203,11 +203,10 @@ function applyPageGatewayEvent(
             incoming &&
             uiConversationMatches(state, state.sessionKey, incoming.sessionKey, incoming.agentId),
           );
-          if (local && sessionMatches && !asNullableRecord(incoming)?.isHeartbeat) {
-            if (!isAssistantHeartbeatAckForDisplay(incoming?.message)) {
-              local.lastActivity = performance.now();
-              local.activity++;
-            }
+          const activity = local && sessionMatches && !asNullableRecord(incoming)?.isHeartbeat;
+          if (activity && !isAssistantHeartbeatAckForDisplay(incoming?.message)) {
+            local.lastActivity = performance.now();
+            local.activity++;
           }
           const payload =
             incoming?.state === "final" && sessionMatches
@@ -284,12 +283,8 @@ function applyPageGatewayEvent(
             recoveryRunId &&
             claimTerminalRecovery(state, recoveryRunId);
           const ended = local?.acked && local.runId === matchingRunId && !state.chatRunId;
-          if (
-            ((ended && local.deferred) ||
-              recoverMissing ||
-              hasPendingSessionMessageReload(state, payload)) &&
-            !localTurn(state, "defer")
-          ) {
+          const refresh = recoverMissing || hasPendingSessionMessageReload(state, payload);
+          if ((refresh || (ended && local.deferred)) && !localTurn(state, true)) {
             state.pendingSessionMessageReloadSessionKey = null;
             const deferBranches = !isPresented();
             const { currentSessionId, chatRunLifecycleGeneration } = state;

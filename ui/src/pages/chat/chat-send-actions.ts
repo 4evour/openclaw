@@ -266,8 +266,8 @@ export async function retryQueuedChatMessage(host: ChatHost, id: string, intent:
         return setChatError(host, chatOfflineQueueStorageError());
       }
       retries.delete(id);
-      const routingSessionKey = host.sessionKey;
-      await deliverChatQueueItem(host, next, { interrupted, userInitiated, routingSessionKey });
+      const options = { interrupted, userInitiated, routingSessionKey: host.sessionKey };
+      await deliverChatQueueItem(host, next, options);
     } else if (review && !interrupted && beginQueuedMessageEdit(host, id) !== "started") {
       setChatError(host, t("chat.sendErrors.activeLeafChanged"));
     }
